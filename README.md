@@ -21,7 +21,7 @@ Your computing is scattered across a laptop, a NAS, a work box, a VPS, a Raspber
 - A node exposes **resources** — a directory's read access, a port, an SSH service, its public IP, the ability to relay for others.
 - Nodes pair directly with an **invite code plus a confirmation code**. No account server, no admin panel.
 - A **grant** is directed, per resource, time-boxed and revocable.
-- Your own nodes join a **circle**: pair once, and every member shares everything — including members you never met. Circles are contagious by design: joins are instant, every member is notified, and anyone can undo it for everyone.
+- Your own nodes form a **cluster**, like instances of one system: pair once, and the cluster shares **resources, administrative authority and friendships**. Adding a device adds a new limb to the whole cluster.
 - Any node with a public IP can **relay** signaling or ciphertext for others — the relay cannot read it. Borrowing is on by default for two hops, with quotas and circuit breakers.
 
 No center. No single point of trust. The network grows because people pair with people.
@@ -73,11 +73,13 @@ The set is extensible. A resource type is just a declared shape plus permission 
 | --- | --- | --- | --- |
 | **L0** Stranger | — | Nothing | Nothing |
 | **L1** Peer | Invite + confirmation code | Resources marked peer-visible | Only what you grant |
-| **L2** Same circle | L1 + tick "this is mine" + circle join | Everything | Everything, including future resources |
+| **L2** Same cluster | L1 + tick "join my cluster" | Everything | Everything + **admin rights**, including future resources |
 
-A **circle** is an equivalence class, not a chain of pairwise promises. Add your new laptop to a circle and it is immediately same-user with every other member — including the NAS it has never talked to. That is the whole point, and it is also the risk: one compromised member exposes the circle.
+**Same-user is not "we get along" — it is parts of one subject.** Add a new laptop to a cluster and it immediately holds every other node's resources **and admin rights** — including the NAS it has never talked to; friends you add on it are known to the whole cluster.
 
-So joining needs **nobody's approval** — it takes effect at once and everyone is notified. If any single member dislikes it, **one click removes it for the whole circle**. The removed node is blocklisted and needs unanimous consent to return: low friction for the routine, high friction for the exception.
+That is the point, and it is also the most dangerous thing here: **one compromised member means the cluster is taken over**. So joining needs **nobody's approval** — it takes effect at once and everyone is notified. If any single member dislikes it, **one click removes it for the whole cluster**, credentials die instantly. The removed node is blocklisted and needs unanimous consent to return: low friction for the routine, high friction for the exception.
+
+> There is **no cluster authentication in v1**. Treat it as fit for devices you fully trust; v1.1 adds a second factor for sensitive actions.
 
 Revocation is one click and takes effect in seconds. Same-user is not a separate system — it just collapses per-resource grants into "all of it".
 
@@ -104,10 +106,11 @@ Revocation is one click and takes effect in seconds. Same-user is not a separate
 | --- | --- | --- | --- |
 | Requirements | — | Node/resource/trust model, functional and non-functional requirements | 🚧 in review |
 | v0.1 | Connects | Identity + pairing + manual addresses + direct tunnels | ⬜ planned |
-| v0.2 | Shares | Files + grants and expiry + local console + circles | ⬜ planned |
+| v0.2 | Shares | Files + grants and expiry + local console + clusters | ⬜ planned |
 | v0.3 | Reaches | Port tunneling + SSH + hole punching + relay | ⬜ planned |
 | v0.4 | Borrows | Two hops + proxy / public egress + quotas and breakers | ⬜ planned |
 | v1.0 | Ships | Backup/restore, logging, stability, arm64 | ⬜ planned |
+| **v1.1** | Trusts | Cluster second factor for add-friend, remove-member and grant changes | ⬜ planned |
 
 ## Documentation
 

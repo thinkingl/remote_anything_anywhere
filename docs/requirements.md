@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft, pending review |
-| Version | v0.4 |
+| Version | v0.5 |
 | Last updated | 2026-12-10 |
 | Scope | Product requirements only. **Excludes** architecture and technology choices (technical constraints in §10) |
 | Source of truth | The Chinese document [requirements.zh-CN.md](./requirements.zh-CN.md). If the two disagree, the Chinese version wins |
@@ -16,6 +16,7 @@
 | **v0.2** | 2026-12-10 | **Rewritten from scratch.** The centralized v0.1 model is void. Replaced by a **peer-to-peer node–resource sharing model**: nodes self-identify with key pairs, trust is mutual, resources are granted per peer, and any node can relay signaling or data |
 | **v0.3** | 2026-12-10 | Introduced the **trust circle (Circle)**: same-user is transitive and forms an equivalence class rather than an edge, plus circle management and member sync requirements. Relay borrowing opens by default to "two hops along the trust chain", with quotas and circuit breakers. Added §15 decision log |
 | **v0.4** | 2026-12-11 | Circle joining is now **approval-free and instant**: circle-wide notification plus one-click removal by any member (removal is global). Removed nodes are blocklisted and re-joining needs all-member confirmation. Added join rate limiting; dropped the join-approval requirements |
+| **v0.5** | 2026-12-11 | "Same user" is redefined as a **user cluster**: same-user nodes are instances of one subject, so besides full resource sharing they also share **management authority** (each may administer the others) and **social identity** (friendships propagate across the cluster). Circles are replaced by clusters; one cluster per node instead of several circles. Cluster authentication is explicitly deferred to v1.1 |
 
 > ⚠️ Everything in v0.1 about "admins/members", "device enrollment codes" and "a central web console" is gone. Any remaining trace is a typo.
 
@@ -90,46 +91,54 @@ The root problem: **capabilities between machines are not treated as first-class
 
 ### 3.2 Trust levels
 
-| Level | Name | Established by | Visible resources | Grants |
-| --- | --- | --- | --- | --- |
-| **L0** | Stranger | — | None (resource existence must not be probeable) | None |
-| **L1** | Trusted peer | Invite code + confirmation-code match | Resources marked "visible to peers" | Per resource |
-| **L2** | Same user (same circle) | Invite + confirmation pairing, ticking "this is mine", which joins a **trust circle** (§3.3) | Everything | Full share; new resources and new members auto-inherited |
+| Level | Name | Established by | Visible resources | Grants | Admin |
+| --- | --- | --- | --- | --- | --- |
+| **L0** | Stranger | — | None (resource existence must not be probeable) | None | None |
+| **L1** | Friend | Invite code + confirmation-code match (**cluster-level relationship**, §3.3) | Resources marked "visible to peers" | Per resource | None |
+| **L2** | Same user (same cluster) | Ticking "join my cluster" during pairing | Everything | Full share; new resources auto-inherited | **Yes**: may administer other nodes in the cluster |
 
-### 3.3 Trust circles (Circle)
+### 3.3 User clusters (Cluster)
 
-**Definition**: a Circle is an **equivalence class** of nodes. Members automatically full-share with each other, and the relationship is **transitive** — if A and B are in a circle and C is added, then A, B and C are all same-user, even though C never paired with B.
+**Definition**: a "user" is represented by a **cluster** — a set of nodes controlled by one owner. Nodes in a cluster are not "trusted peers"; they are **instances of the same system**.
 
-**This *is* the implementation of "same user", not an optional feature**: transitivity is exactly what makes "pair once, all three of my machines are connected" possible.
+Because they are parts of one subject rather than two subjects who get along, three things are open by default:
+
+| Dimension | Behaviour inside a cluster |
+| --- | --- |
+| **Resources** | Everything is available with **no grants at all**; resource types and instances added later are available automatically |
+| **Administration** | Any member may administer the others: add or remove friends, toggle resources, change grants, remove members, read audit |
+| **Social** | A friendship established by any member **applies to the whole cluster**: if A1 befriends X, A2 is friends with X without pairing |
 
 **Rules**
 
 | # | Rule |
 | --- | --- |
-| R1 | A node may belong to **several circles**; circles **do not** transmit into each other ("my devices" and "the circle with my partner" stay separate) |
-| R2 | Joining is a **circle-level operation**: the new node immediately gains the whole circle's resources, and the whole circle gains its resources |
-| R3 | **Joining takes effect immediately** — nobody has to approve; once applied it is broadcast and every member is notified |
-| R4 | The notification must carry the **blast radius**: who added whom, and what the new member will get; it **cannot be muted** |
-| R5 | Removal is circle-level, immediate for the whole circle, and clears the node's L2 relationships with all members |
-| R6 | Circle changes must be **broadcast and notified** to all members; offline members catch up on reconnect |
-| R7 | The member table is **eventually consistent**; on conflict, **removal wins** (safety over availability) |
-| R8 | Members trust each other automatically without re-pairing, but **reachability is still constrained by the network** — relay borrowing may be the only path |
-| R9 | A removed node goes on that circle's **blocklist**; **re-adding requires all-member confirmation** — the only high-friction operation left |
-| R10 | Join operations are **rate-limited**: N per node per hour (5 by default) to stop scripted additions |
+| R1 | A node belongs to **exactly one cluster**; a single-machine user is a cluster of one, so there is no special case |
+| R2 | A cluster has its own `cluster_id`; members hold a cluster signature so a peer can verify "this node belongs to that cluster" |
+| R3 | Joining takes effect immediately, with no approval; once applied it is broadcast and every member is notified |
+| R4 | The notification must carry the **blast radius**: who added whom, and that the newcomer gains all resources **and administrative authority**; it cannot be muted |
+| R5 | Removal is cluster-level, immediate, and the removed node's cluster credentials are invalidated at once |
+| R6 | Cluster changes must be **broadcast and notified** to all members; offline members catch up on reconnect |
+| R7 | The member table is **eventually consistent**; on conflict, **removal wins** |
+| R8 | A removed node goes on the cluster **blocklist**; **re-adding requires all-cluster confirmation** — the only high-friction operation |
+| R9 | Join operations are **rate-limited** (5 per node per hour by default) |
+| R10 | **Friendships are cluster-level**: a peer may be a single node or another cluster; clusters that befriend each other **fully interconnect** |
+| R11 | Removing a friend applies to the whole cluster and any member may do it |
+| R12 | Every administrative action must record **which node executed it**, never merely "the cluster" |
 
-**Why no approval on join but all-member confirmation on re-join?** A mistaken join can be undone with one click, so the cost is bounded. "You kick me, I add you back" never ends. Friction is not worth it for recoverable mistakes; it is worth it for loops that can paralyze the system.
+**Why no approval on join but all-cluster confirmation on re-join?** A mistaken join can be undone with one click, so the cost is bounded. "You kick me, I add you back" never ends. Everyday operations should be smooth; exceptions should be heavy.
 
-**Risk that must be stated plainly**
+**Risk that must be stated plainly — an order of magnitude worse than v0.4**
 
-> Compromising any node in a circle means compromising the whole circle's resources. That is the price of transitivity, not a defect.
+> In v0.4, L2 meant sharing resources. It now also carries administrative authority and social propagation, so **compromising any single node means taking over the whole cluster** — not just exposing resources, but deciding who gets to be a friend and who gets kicked out.
 >
-> The defense is three things: **R3 instant notification** (abnormal joins are seen immediately), **R4 blast radius** (people know what to look at), and **R5 one-click removal** (whoever notices can stop the bleeding). Miss any one of them and the circle has contagion but no brakes.
+> v1 has only four mitigations: instant notification, blast-radius disclosure, one-click removal, and credential invalidation on removal.
 >
-> The cost must be acknowledged: there is a **window** between a join taking effect and anyone noticing. That window is compressed by making notifications loud, not eliminated by adding approval friction.
+> **That is not enough, and we should say so.** **v1.1 adds cluster authentication**: adding friends, removing members and changing grants will require a second factor. Until then, treat a cluster as something to run only on devices you fully trust.
 
 ### 3.4 Boundary notes
 
-- Same-user is a **special case, not an exception**: L2 merely collapses per-resource grants into "everything" on top of the same Grant mechanism.
+- Same-user is **no longer a simple collapse of L1**: beyond "all grants", it adds administrative authority and social propagation. It is a merge of three things and must be modelled on its own. The v0.4 phrasing "same-user = a collapse into full grants" is void.
 - Directed grants over mutual trust: trust is mutual (both sides confirm each other's key), but "who may use what of mine" is still each side's own decision.
 
 ## 4. Glossary
@@ -141,7 +150,10 @@ The root problem: **capabilities between machines are not treated as first-class
 | **resource** | A single capability a node offers |
 | **manifest** | The structured list of resources a node declares |
 | **grant** | A directed authorization: a peer may use a resource |
-| **peer** | Another node with an established mutual trust link |
+| **peer** | Another node with an established mutual trust link; friendships are held per **cluster** |
+| **cluster** | A set of nodes under one owner — the actual carrier of "same user" |
+| **cluster_id** | Cluster identity, used to prove a node's membership to peers |
+| **admin authority** | A member's right to administer other nodes in the cluster: add/remove friends, toggle resources, change grants, remove members |
 | **SAS** | Short confirmation code computed independently by both sides; must match to proceed (anti-MITM) |
 | **tunnel** | An encrypted transport path between two nodes |
 | **relay** | A node forwarding signaling or data on behalf of others |
@@ -153,23 +165,22 @@ The root problem: **capabilities between machines are not treated as first-class
 
 ### 5.1 Roles
 
-There are **no admins or members** in this model — only three viewpoints:
+There are **no admins or members** in this model. **A cluster is flat**: there is no primary node, and any member acts for the same user.
 
 | Viewpoint | Description |
 | --- | --- |
-| **Node owner** | Holder of physical/admin access. Decides what a node exposes, whom it trusts, and what it grants |
-| **Resource provider** | A node granting access to its own resources |
-| **Resource consumer** | A node using someone else's resources |
+| **Cluster member** | A node of the same user. Shares resources, administrative authority and social identity (flat in v1, no tiers) |
+| **Friend** | Another cluster (or one of its nodes). Per-resource grants, no administrative authority |
+| **Resource provider / consumer** | Every node is both |
 
-A single node is often both provider and consumer.
+A single node is often both provider and consumer; any cluster member may act on behalf of the whole cluster.
 
 ### 5.2 Scale assumptions
 
 | Dimension | Assumption |
 | --- | --- |
-| Trusted peers per node | 5–50 |
-| Circles per node | 1–3 |
-| Members per circle | 2–10 |
+| Members per cluster | 1–10 (typically 2–4) |
+| Friends per cluster | 5–50 |
 | Active grants per node | 10–200 |
 | Concurrent tunnels | 1–20 |
 | Nodes in the network | No global upper bound (no global view exists) |
@@ -182,13 +193,14 @@ A single node is often both provider and consumer.
 | --- | --- |
 | 1 | Node identity: key pair generation, node_id derivation, encrypted backup and restore |
 | 2 | Mutual trust: invite and confirmation codes, revocation |
-| 3 | Trust circles: transitive full sharing, circle-level join/leave, member sync and conflict handling |
-| 4 | Resource model: registration, manifest, visibility, toggling |
-| 5 | Grants: per-resource, per-peer, time-boxed, same-user full share |
-| 6 | Connectivity: direct first, hole punching, relay fallback, reconnect |
-| 7 | Relaying: signaling and data, toggleable, rate-limited, with quotas and circuit breakers |
-| 8 | Built-in resources: file read/write, SSH, port tunneling, proxy, public egress |
-| 9 | Local console: node status, peers, circle members, resources, grants, tunnels, logs |
+| 3 | User clusters: resources, administration and social identity all shared; friend propagation; join and removal; member sync and conflict handling |
+| 4 | Cluster administration: members may administer each other, and every action traces back to a specific node |
+| 5 | Resource model: registration, manifest, visibility, toggling |
+| 6 | Grants: per-resource, per-peer, time-boxed, same-user full share |
+| 7 | Connectivity: direct first, hole punching, relay fallback, reconnect |
+| 8 | Relaying: signaling and data, toggleable, rate-limited, with quotas and circuit breakers |
+| 9 | Built-in resources: file read/write, SSH, port tunneling, proxy, public egress |
+| 10 | Local console: node status, peers, cluster members, resources, grants, tunnels, logs |
 
 ### 6.2 Non-goals (explicitly out of v1)
 
@@ -238,29 +250,31 @@ A single node is often both provider and consumer.
 | FR-ID-06 | Multiple node instances per host (separate data dirs and ports) | P2 | Two instances run side by side without interference |
 | FR-ID-07 | Identity destruction: a node can retire its own key | P1 | Peers are told on next contact and trust links invalidate |
 
-### 7.2 Establishing mutual trust (FR-TR)
+### 7.2 Mutual trust and clusters (FR-TR)
 
 | ID | Requirement | Pri | Acceptance criteria (summary) |
 | --- | --- | --- | --- |
 | FR-TR-01 | The initiator generates an **invite code** containing node_id, reachable address, a one-time nonce and an expiry | P0 | Valid 30 minutes by default, single use |
 | FR-TR-02 | The other side enters the code and a connection is attempted; both enter the confirmation phase | P0 | Confirmation codes appear on both sides within 10 s |
-| FR-TR-03 | **Mutual confirmation**: both sides display the same short code and a human must verify a match before trusting | P0 | A mismatch forces rejection; either side cancelling aborts |
-| FR-TR-04 | Confirmation codes must resist MITM: computed independently, a man in the middle cannot make both visible codes equal | P0 | Replaying or substituting a key makes the two codes differ |
-| FR-TR-05 | On success, persist the peer's node_id, public key and last known address | P0 | A peer that changes address is still recognized by identity, not treated as new |
-| FR-TR-06 | Trust can be **revoked**; all related grants die immediately | P0 | No new tunnel can be established within 30 s of revocation |
-| FR-TR-07 | Pairing lets you tick "this is mine", joining the peer to a **trust circle**, which triggers full sharing | P0 | Takes effect under the circle rules (FR-TR-10 onward) |
+| FR-TR-03 | **Mutual confirmation**: both sides display the same short code and a human must verify a match before a relationship is created | P0 | A mismatch forces rejection; either side cancelling aborts |
+| FR-TR-04 | Confirmation codes must resist MITM: computed independently, a man in the middle cannot make both codes equal | P0 | Replaying or substituting a key makes the two codes differ |
+| FR-TR-05 | Pairing offers two relationships: **join my cluster** (same user) or **add as friend** (cross-cluster); their behaviour differs completely | P0 | A relationship never changes implicitly; changes are explicit and audited |
+| FR-TR-06 | On success, persist the peer's node_id, public key and last known address | P0 | A peer that changes address is still recognized by identity |
+| FR-TR-07 | Relationships can be **revoked**; revoking a friend affects only that peer, never cluster members | P0 | No new tunnel can be established within 30 s |
 | FR-TR-08 | Untrusted nodes may only attempt a handshake; they must not learn anything about resources | P0 | Resource requests are rejected without leaking resource names |
 | FR-TR-09 | Local alias and notes for a peer | P1 | Display-only |
-| FR-TR-10 | Create circles, add nodes, remove nodes; **a node may belong to several circles, which do not transmit** | P0 | Two circles never merge their member sets |
-| FR-TR-11 | Joining **takes effect immediately**, with no approval from anyone; the event is broadcast to every member at once | P0 | Within 10 s every member — including offline ones on reconnect — sees the event |
-| FR-TR-12 | The join notification must carry the **blast radius**: who initiated it, what the node gains, and whether any member has never paired with it | P0 | Content matches what took effect; the notification cannot be muted |
-| FR-TR-13 | Circle changes (join/remove/attribute changes) are **broadcast and notified** to all members; offline members catch up | P0 | A member offline for an hour returns to an identical member table |
-| FR-TR-14 | Removal is **circle-level**, immediate for everyone, and clears the node's L2 relationships with all members | P0 | The removed node cannot use any circle resource within 30 s |
-| FR-TR-15 | Members **trust each other automatically**, no re-pairing | P1 | New members appear in peers' lists without pairing with each of them |
-| FR-TR-16 | Member view: member list, online state, connection path, and "paired directly or not" | P1 | Visible on one screen |
-| FR-TR-17 | On member-table conflict, **removal wins** | P1 | Inconsistent states resolve to removal, with an alert |
-| FR-TR-18 | A removed node goes on the circle's blocklist; **re-adding requires all-member confirmation** | P0 | No member can re-add a blocklisted node without every member confirming |
-| FR-TR-19 | Join operations are **rate-limited** (5 per node per hour by default) | P1 | Excess requests are refused and alerted |
+| FR-TR-10 | A node belongs to **exactly one cluster**; a single-machine user is a cluster of one | P0 | No "cluster-less" state exists |
+| FR-TR-11 | A cluster has a `cluster_id`; members hold a cluster signature that peers can verify | P0 | Nodes with forged membership are rejected |
+| FR-TR-12 | Members **trust each other automatically**, no pairwise pairing | P0 | A new member appears in the others' peer lists |
+| FR-TR-13 | **Friendships propagate cluster-wide**: once any member befriends X, every other member becomes friends with X | P0 | No manual sync; propagation completes within 30 s |
+| FR-TR-14 | Removing a friend applies to the **whole cluster**; any member may do it | P0 | The whole cluster drops X within 30 s |
+| FR-TR-15 | Joining a cluster **takes effect immediately**, with no approval; the event is broadcast to everyone | P0 | Within 10 s every member — including offline ones on reconnect — sees it |
+| FR-TR-16 | The join notification must carry the **blast radius**: who initiated it, and that the node gains all resources **and administrative authority** | P0 | Content matches what took effect; cannot be muted |
+| FR-TR-17 | Any member may **remove** a member; removal is immediate cluster-wide and invalidates the removed node's credentials | P0 | Within 30 s it can no longer act with cluster identity |
+| FR-TR-18 | Removed nodes go on the cluster **blocklist**; **re-adding requires all-cluster confirmation** | P0 | No member can re-add a blocklisted node without every member confirming |
+| FR-TR-19 | The member table is **eventually consistent**; on conflict, **removal wins** | P1 | Inconsistent states resolve to removal, with an alert |
+| FR-TR-20 | Join operations are **rate-limited** (5 per node per hour by default) | P1 | Excess requests are refused and alerted |
+| FR-TR-21 | When the peer is a cluster, the two clusters **fully interconnect** (members connect pairwise) without per-pair pairing | P1 | Any two members can eventually communicate |
 
 ### 7.3 Resource model and manifest (FR-RS)
 
@@ -282,8 +296,8 @@ A single node is often both provider and consumer.
 | FR-GR-01 | Grant per **resource × peer**, multiple at once | P0 | Effective immediately |
 | FR-GR-02 | Grants can carry an **expiry** | P0 | Rejected after expiry with no manual cleanup |
 | FR-GR-03 | Grants can carry **quotas**: traffic, call count, concurrency | P1 | Exceeding a quota returns which quota was hit |
-| FR-GR-04 | Same circle (L2) defaults to **full share**; new resources **and new members** are auto-inherited | P0 | Adding a resource or a member requires no action from anyone |
-| FR-GR-05 | Circle sharing can be **closed per resource** (exception list, local to this node) | P1 | Excluded resources are invisible even to circle members |
+| FR-GR-04 | Same cluster (L2) defaults to **full share**; new resources **and new members** are auto-inherited | P0 | Adding a resource or a member requires no action from anyone |
+| FR-GR-05 | Cluster sharing can be **closed per resource** (exception list, local to this node) | P1 | Excluded resources are invisible even to cluster members |
 | FR-GR-06 | Either side can **unilaterally revoke**, effective immediately | P0 | Effective within 30 s |
 | FR-GR-07 | **Grant overview**: what I gave whom, what I received from whom, on one screen | P0 | Both directions viewable and revocable |
 | FR-GR-08 | Peers can **request** a resource; the owner approves | P2 | Requests and approvals are logged locally |
@@ -311,7 +325,7 @@ A single node is often both provider and consumer.
 | FR-RLY-03 | Relays can **rate-limit and cap volume**, per peer and globally | P1 | Limits refuse new tunnels or throttle; behavior configurable |
 | FR-RLY-04 | **Multi-hop**: A reaches C via B without B terminating encryption | P1 | Capturing at B reveals nothing about A↔C |
 | FR-RLY-05 | **Loop prevention** in multi-hop | P0 | A constructed loop fails rather than forwarding forever |
-| FR-RLY-06 | Relay scope has four tiers: **circle only / trusted peers only / two hops along the trust chain (default) / any node (v2)** | P0 | Out-of-scope requests are refused and logged |
+| FR-RLY-06 | Relay scope has four tiers: **own cluster / friends only / two hops along the trust chain (default) / any node (v2)** | P0 | Out-of-scope requests are refused and logged |
 | FR-RLY-07 | **Two-hop borrowing ships with default quotas**: concurrent tunnels, bandwidth, per-session volume | P0 | A new node is safe out of the box without configuration |
 | FR-RLY-08 | **Circuit breaker**: traffic spikes, high failure rates or concurrency overruns pause that relay path and raise an alert | P0 | Disconnects within 10 s; similar requests refused during cooldown |
 | FR-RLY-09 | Global **panic switch** to stop relaying | P0 | Relayed traffic stops immediately; direct tunnels unaffected |
@@ -342,23 +356,41 @@ A single node is often both provider and consumer.
 | --- | --- | --- | --- |
 | FR-UI-01 | Each node ships a local web console listening on **127.0.0.1 only** | P0 | Unreachable from other machines |
 | FR-UI-02 | Overview: identity, online peers, active tunnels, resource usage | P0 | One screen shows "who am I talking to, over what path" |
-| FR-UI-03 | Pages for identity, peers, circle members, resources, grants, tunnels, logs | P0 | Every object is CRUD-able |
-| FR-UI-04 | Pairing wizard: generate invite / enter invite / compare confirmation / join a circle | P0 | Two steps, confirmation code prominent |
+| FR-UI-03 | Pages for identity, peers, cluster members, resources, grants, tunnels, logs | P0 | Every object is CRUD-able |
+| FR-UI-04 | Pairing wizard: generate invite / enter invite / compare confirmation / choose join-cluster or add-friend | P0 | Two steps, confirmation code prominent |
 | FR-UI-05 | Tunnel view: live path (A → B → C), latency, traffic | P1 | Multi-hop paths visualized |
 | FR-UI-06 | UI language: Chinese / English | P2 | Switchable, defaults to browser locale |
 | FR-UI-07 | Dark theme | P2 | Follows system preference |
-| FR-UI-08 | Circle page: members, **recent joins (who added whom)**, one-click removal, blocklist management | P0 | Join records must show aliases, the initiator and whether you paired directly — not bare node_ids |
+| FR-UI-08 | Cluster page: members, cluster identity, **recent joins (who added whom)**, one-click removal, blocklist management | P0 | Join records must show aliases, the initiator and whether you paired directly — not bare node_ids |
+| FR-UI-10 | Friends page **aggregates by peer cluster** and expands to per-node instances and tunnels | P0 | One visual friend per user, not one per machine |
+| FR-UI-11 | Remote administration view: clearly marks "you are administering another node", visually distinct from local actions | P0 | Every admin screen shows the owning node to prevent mistakes |
 | FR-UI-09 | Relay status page: current quotas, usage, breaker state | P1 | One-click reset after a trip |
 
 ### 7.9 Audit and observability (FR-AUD)
 
 | ID | Requirement | Pri | Acceptance criteria (summary) |
 | --- | --- | --- | --- |
-| FR-AUD-01 | Record: trust created/revoked, grant changes, resource toggles, tunnel open/close, resource access | P0 | Each entry has time, peer node_id, resource, outcome |
+| FR-AUD-01 | Record: relationship created/revoked, grant changes, resource toggles, tunnel open/close, resource access | P0 | Each entry has time, peer node_id, resource, outcome |
+| FR-AUD-06 | Record **in-cluster administrative actions**: which node did what on behalf of whom | P0 | Must reconstruct events like "A2 removed friend X on A1's behalf" |
+| FR-AUD-07 | Record cluster membership and blocklist changes | P0 | Join / removal / block / unblock all traceable |
 | FR-AUD-02 | Append-only local logs, configurable retention (30 days default) | P0 | No UI path deletes a single entry |
 | FR-AUD-03 | Failed access attempts are logged with the rejection reason | P0 | Unauthorized attempts are traceable |
 | FR-AUD-04 | Export logs to a file | P1 | Filter by time range |
 | FR-AUD-05 | Base metrics: tunnels, throughput, hole-punch success rate, average hops | P1 | Visible in the console |
+
+### 7.10 Cluster administration (FR-ADM)
+
+> The concrete boundary of "administrative authority". It is far more dangerous than resource sharing, so every item demands traceability.
+
+| ID | Requirement | Pri | Acceptance criteria (summary) |
+| --- | --- | --- | --- |
+| FR-ADM-01 | Any member may view other members' resource manifests, friends, grants and audit | P0 | Read-only; private keys never exposed |
+| FR-ADM-02 | Any member may add/remove friends, toggle resources and change grants on another member's behalf | P0 | Effective immediately and broadcast cluster-wide |
+| FR-ADM-03 | Any member may remove a cluster member (including blocklist management) | P0 | Consistent with FR-TR-17 |
+| FR-ADM-04 | Every administrative action records **which node executed it** and is broadcast cluster-wide | P0 | Audit shows "executed by A2" |
+| FR-ADM-05 | Administrative actions must be **visually distinct** from local ones and show the target node | P0 | Mis-operation rate is measurable |
+| FR-ADM-06 | Sensitive admin actions (add friend, remove member, change grant) require confirmation | P1 | v1 at minimum a local confirmation |
+| FR-ADM-07 | **Cluster authentication**: sensitive actions require a passphrase / TOTP / device cross-signature | P2 | Planned for v1.1, see §12 |
 
 ## 8. Non-functional requirements
 
@@ -368,7 +400,7 @@ A single node is often both provider and consumer.
 | --- | --- | --- |
 | SEC-01 | Minimal permissions on key files; no plaintext export via UI or API | P0 |
 | SEC-02 | The confirmation-code mechanism must resist MITM (independent computation, human-comparable result) | P0 |
-| SEC-03 | Deny by default: un granted resources are unreachable; untrusted nodes cannot see manifests | P0 |
+| SEC-03 | Deny by default: ungranted resources are unreachable; untrusted nodes cannot see manifests | P0 |
 | SEC-04 | Local console defends against CSRF and isolates other local user processes (localhost alone is not enough) | P0 |
 | SEC-05 | File resources normalize and validate paths; symlinks must not escape the root | P0 |
 | SEC-06 | Resource access validates the source grant — knowing an address is never sufficient | P0 |
@@ -377,12 +409,16 @@ A single node is often both provider and consumer.
 | SEC-09 | Minimize metadata visible to relays (no file contents, no terminal output) | P1 |
 | SEC-10 | Dependency scanning; high severity fixed within 7 days | P1 |
 | SEC-11 | DoS resistance: per-peer limits on concurrent tunnels and request rate | P1 |
-| SEC-12 | **Join messages must be signed** and unforgeable; a forged join must be rejected by the whole circle | P0 |
+| SEC-12 | **Join messages must be signed** and unforgeable; a forged join is rejected by the whole cluster | P0 |
 | SEC-13 | Join **notifications cannot be muted or silenced**; they must name the initiator and the blast radius | P0 |
-| SEC-17 | The blocklist must survive restarts and backup/restore | P0 |
 | SEC-14 | Relay quotas and breakers must have **secure defaults** — an unconfigured node must not become a public exit | P0 |
 | SEC-15 | A removed node gets an explicit rejection on reconnect and cannot reuse cached credentials | P0 |
 | SEC-16 | Member-table changes resist replay: sequence numbers plus validity windows | P1 |
+| SEC-17 | The blocklist must survive restarts and backup/restore | P0 |
+| SEC-18 | **Administrative authority cannot be delegated**: a node outside the cluster never gains admin rights over its members | P0 |
+| SEC-19 | Every administrative action traces to the specific executing node; none is anonymous | P0 |
+| SEC-20 | Receiving an administrative action that the local node did not expect must raise a prominent alert (the first signal of takeover) | P0 |
+| SEC-21 | **Cluster second factor** (passphrase / TOTP / device cross-signature) protecting add-friend, remove-member and grant changes | P2 (v1.1) |
 
 ### 8.2 Performance (PERF)
 
@@ -434,7 +470,7 @@ A single node is often both provider and consumer.
 
 1. Start a node on the NAS and on the laptop; both generate identities.
 2. The NAS produces an invite code → the laptop enters it → both show `7KQ-2M3` → the human confirms they match.
-3. Mark the peer as "this is mine", joining your circle on the NAS.
+3. Tick "join my cluster" to add it to your cluster.
 4. The laptop immediately sees `fs.list`, `fs.read`, `fs.write`; resources added to the NAS later appear automatically.
 
 **Expected**: zero to working in under 3 minutes, one code typed in total.
@@ -468,24 +504,33 @@ A single node is often both provider and consumer.
 
 ### E. Revocation and machine replacement
 
-1. A friend's node is suspected compromised → I revoke trust → it loses access within 30 s.
-2. If it was in a circle, it is **removed from the circle**, and the whole circle drops it — not just me.
+1. A friend's node is suspected compromised → I revoke friendship → it loses access within 30 s.
+2. If it was a cluster member, it is **removed from the cluster**, and the whole cluster drops it — not just me.
 3. I replace my laptop → restore from an encrypted backup → node_id is unchanged and peers need no re-pairing.
 
 **Expected**: revocation is one click and verifiable; restore is invisible to peers.
 
-### F. Adding a third machine to a circle
+### F. Adding a third device to a cluster
 
-1. A and B are already in the circle `home`; C is A's new laptop.
-2. A pairs with C and ticks "this is mine".
-3. C joins at once and gains all of A's and B's resources; A and B gain C's. No approval needed.
-4. Everyone is notified: "A added C to home; C will gain access to all your resources", with C's alias and the fact that B never paired with C.
-5. B decides this is wrong and removes C in one click — the whole circle drops C, and C lands on the blocklist.
-6. If A later wants C back, every member must confirm.
+1. A1 and A2 are already in the cluster `home`; C is A1's new laptop.
+2. A1 pairs with C and ticks "join my cluster".
+3. C immediately becomes a member, gaining all of A1's and A2's resources **and administrative authority**; A1 and A2 gain C's.
+4. Everyone is notified: "A1 added C to home; C will gain your resources and admin rights", with C's alias.
+5. A2 decides this is wrong and removes C in one click — the whole cluster drops it, credentials die at once, and it lands on the blocklist.
+6. If A1 later wants C back, the whole cluster must confirm.
 
-**Expected**: C paired once and is same-user with both A and B; joining has zero approval friction, yet any member can stop the bleeding in seconds.
+**Expected**: C paired once and is in the same cluster as A1 and A2; joining has no approval friction, yet any member can stop the bleeding in seconds.
 
-### G. Relay abuse
+### G. One friend, visible to the whole cluster
+
+1. A2 pairs with a friend X, creating a friendship.
+2. The friendship **propagates** to the cluster: A1 sees X as a friend without pairing.
+3. A1 and A2 each decide independently what to grant X.
+4. C, joining later, also inherits the friendship with X.
+
+**Expected**: adding a friend is a cluster-level act, but "what X may use" stays each node's own decision.
+
+### H. Relay abuse
 
 1. I let my VPS relay two hops, with defaults: 8 concurrent, 10 Mbps per peer, 50 GB/day.
 2. One day traffic triples and failures spike.
@@ -494,7 +539,17 @@ A single node is often both provider and consumer.
 
 **Expected**: the default configuration never turns this VPS into a public exit; problems come with evidence, a switch and a way back.
 
-## 10. Constraints and assumptions
+### I. A cluster member is compromised
+
+1. My old laptop A3 is taken over by malware.
+2. The attacker uses it to add a stranger as a friend and tries to grant them everything.
+3. I (on A1) get two pushes: "A3 added friend Y", "A3 changed a grant" — plus an anomaly on A3's identity.
+4. I remove A3 from A1 in one click — its credentials die instantly and it can no longer act for the cluster.
+5. I check the audit and confirm the attacker got only those two actions done.
+
+**Expected**: until v1.1 cluster authentication ships, this is the only reliable stop-loss path, so it must be fast and loud.
+
+## 10. Constraints and assumptions## 10. Constraints and assumptions
 
 | Type | Content |
 | --- | --- |
@@ -505,9 +560,10 @@ A single node is often both provider and consumer.
 | Assumption | Users are comfortable with a shell and can obtain one on each machine |
 | Assumption | At least one peer is topologically reachable (manual address entry suffices) |
 | Assumption | v1 users are "my own devices plus a few friends", not a stranger network |
-| **Trade-off accepted** | Circle transitivity is **intentional**: it makes "pair once, all my machines connect" work. The price is that compromising one member exposes the circle. The mitigations are instant notification, blast-radius disclosure, one-click removal and a blocklist — not removing transitivity |
-| **Trade-off accepted** | Joining has no approval step, so a **window** exists between a join taking effect and someone noticing. That window is an explicitly accepted risk; it is compressed by conspicuous notifications, never eliminated by approval friction |
+| **Trade-off accepted** | Same-user means a cluster sharing **resources, administrative authority and social identity**. That is deliberate: one person's devices should behave like one system. The price is that compromising any member means taking over the cluster — far worse than v0.4's "resources only", which is why v1.1 must add authentication |
+| **Trade-off accepted** | Joining has no approval step, so a **window** exists between a join taking effect and someone noticing. That window is an explicitly accepted risk, compressed by conspicuous notifications, never eliminated by approval friction |
 | **Trade-off accepted** | The member table is only **eventually consistent**; there is no global authority. Conflicts resolve to removal: share too little for a while rather than share too much for a second |
+| **Trade-off accepted** | Cluster administration is **flat** in v1: no admin-vs-member split and no read-only members. Tiers arrive with authentication in v1.1 |
 
 ## 11. Success metrics
 
@@ -522,6 +578,8 @@ A single node is often both provider and consumer.
 | Residual access after revocation | 0 (within 30 s) |
 | Join notification delivery | ≥ 99% |
 | Abnormal join to removal | < 5 min (with someone online) |
+| Administrative actions traceable | 100% (each resolves to the executing node) |
+| New device to fully connected within a cluster | ≤ 1 min |
 | Circuit-breaker false positives | < 1% (normal use is not punished) |
 | Tools running side by side | From 4 down to 1 |
 
@@ -532,10 +590,11 @@ A single node is often both provider and consumer.
 | Version | Theme | Content |
 | --- | --- | --- |
 | v0.1 | Connects | Identity + mutual trust + manual addresses + direct tunnels + resource skeleton |
-| v0.2 | Shares | File resources (list/read/write) + grants and expiry + local console + **circles** |
+| v0.2 | Shares | File resources (list/read/write) + grants and expiry + local console + **clusters** |
 | v0.3 | Reaches | Port tunneling + SSH + hole punching + relay |
 | v0.4 | Borrows | Two-hop forwarding + proxy / public egress + quotas and breakers |
 | v1.0 | Ships | Backup/restore, logging, stability, docs, arm64 |
+| **v1.1** | Trusts | **Cluster second factor** (passphrase / TOTP / device cross-signature) for add-friend, remove-member and grant changes |
 
 ## 13. Open questions
 
@@ -552,16 +611,18 @@ A single node is often both provider and consumer.
 | Q10 | Is `svc.rdp` in v1, or deferred? | Effort |
 | Q12 | Key algorithm and node_id encoding (e.g. Ed25519 + base32 first 12 chars)? | Identifier readability |
 | Q13 | Open-source license (MIT / Apache-2.0 / AGPL-3.0)? | Commercial boundary |
-| Q14 | Is "all-member confirmation to re-add a blocklisted node" too heavy? Alternative: only the remover must agree, or a 7-day cooldown lifts the block automatically | Recovery cost after a mistaken removal |
-| Q15 | Naming: keep "same user / Circle", or switch to "trust circle / share circle"? "Same user" reads like an account concept | Terminology consistency |
+| Q14 | Is "all-cluster confirmation to re-add a blocklisted node" too heavy? Alternative: only the remover must agree, or a 7-day cooldown lifts the block automatically | Recovery cost after a mistaken removal |
+| Q16 | Are **multiple clusters** needed (e.g. separating "personal" from "work")? The current design allows exactly one cluster per node | Data model and UI |
+| Q17 | What form should cluster authentication take (shared passphrase / TOTP / device cross-signature / hardware key), and is v1.1 soon enough? | Security strength vs effort |
+| Q18 | Should there be a **read-only member** tier (can see, cannot change)? | Whether administration needs tiers |
 
 ## 14. MoSCoW summary
 
 | Category | Items |
 | --- | --- |
-| **Must (P0)** | Identity and node_id, encrypted backup, invite + confirmation pairing, revocation, **circles (transitive full share + instant join + notification and blast radius + circle-level removal + blocklist)**, resource model and visibility, per-resource grants with expiry, grant overview, direct connect, hole punching and fallback, signaling and data relay, **quotas and circuit breakers**, loop prevention, E2EE, file list/read, SSH, port tunneling, local console, audit, path traversal and source validation |
-| **Should (P1)** | File write, finer quotas, usage accounting, more than two hops, relay scope policy, reconnect, multi-address selection, health checks, log export, metrics, alias, identity retirement, member view |
-| **Could (P2)** | Remote desktop, friends-list resource, request/approve flow, third-party resource types, multi-instance, themes and i18n, QR / LAN discovery |
+| **Must (P0)** | Identity and node_id, encrypted backup, invite + confirmation pairing, **clusters (resources/administration/social triple + instant join + notification and blast radius + credential invalidation on removal + blocklist)**, **cluster-wide friend propagation**, traceable administration, resource model and visibility, per-resource grants with expiry, grant overview, direct connect, hole punching and fallback, signaling and data relay, **quotas and circuit breakers**, loop prevention, E2EE, file list/read, SSH, port tunneling, local console, audit, path traversal and source validation |
+| **Should (P1)** | File write, finer quotas, usage accounting, more than two hops, relay scope policy, reconnect, multi-address selection, health checks, log export, metrics, alias, identity retirement, cluster member view, aggregated friends view, confirmation for sensitive admin actions |
+| **Could (P2)** | Remote desktop, friends-list resource, request/approve flow, third-party resource types, multi-instance, themes and i18n, QR / LAN discovery, **cluster authentication (v1.1)**, read-only member tier |
 | **Won't (v1)** | Central accounts, public discovery, relaying for arbitrary strangers, Windows/macOS, mobile, multi-user hosts, billing/incentives, general VPN, file sync |
 
 ## 15. Decision log
@@ -574,8 +635,10 @@ A single node is often both provider and consumer.
 | D2 | Identity is a **locally generated key pair**; `node_id` is derived from the public key; no account system | 2026-12-10 | Algorithm TBD (Q12) |
 | D3 | Mutual trust is established with **invite + confirmation codes** | 2026-12-10 | Anti-MITM is mandatory |
 | D4 | Bootstrap: **manual address entry in v1**; LAN broadcast and QR later | 2026-12-10 | |
-| D5 | **Same-user is transitive**: A–B in a circle plus C makes all three same-user. Implemented as a Circle equivalence class | 2026-12-10 | Circle-level, not edge-level |
+| D5 | **Same-user is transitive**: A–B in a circle plus C makes all three same-user. Implemented as a Circle equivalence class | 2026-12-10 | Refined by D10: "circle" is now "cluster" |
 | D6 | Milestone order: connects → shares → reaches → borrows → ships | 2026-12-10 | See §12 |
 | D7 | **Multi-hop borrowing must be open**, otherwise the product is pointless; risk is controlled with quotas, breakers and scope policy | 2026-12-10 | v1 ceiling is two hops |
 | D8 | Stack: frontend + backend, backend in **Go**, **Linux first** | 2026-12-10 | The only fixed technical constraint |
-| D9 | **No approval on join**: immediate effect plus circle-wide notification; any member can remove in one click (global). Removed nodes are blocklisted; re-adding needs all-member confirmation | 2026-12-11 | Low friction for routine, high friction for exceptions |
+| D9 | **No approval on join**: immediate effect plus cluster-wide notification; any member can remove in one click (global). Removed nodes are blocklisted; re-adding needs all-member confirmation | 2026-12-11 | Low friction for routine, high friction for exceptions |
+| D10 | **"Same user" = a user cluster**: its nodes are instances of one subject, sharing **resources**, **administrative authority** and **social identity** (friendships propagate cluster-wide; clusters fully interconnect) | 2026-12-11 | Supersedes the "circle" framing in D5 |
+| D11 | Cluster authentication is **deferred to v1.1**; v1 mitigates with instant notification, blast-radius disclosure, one-click removal and credential invalidation | 2026-12-11 | Known risk, explicitly accepted |
