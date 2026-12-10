@@ -116,6 +116,7 @@
 
 - [需求文档（中文，主文档）](./docs/requirements.zh-CN.md)
 - [Requirements (English)](./docs/requirements.md)
+- [架构设计](./docs/design.zh-CN.md)
 
 ## 参与贡献
 

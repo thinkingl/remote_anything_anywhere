@@ -5,7 +5,7 @@
 | Status | Draft, pending review |
 | Version | v0.5 |
 | Last updated | 2026-12-10 |
-| Scope | Product requirements only. **Excludes** architecture and technology choices (technical constraints in §10) |
+| Scope | Product requirements only. **Excludes** architecture and technology choices (technical constraints in §10; see [design.zh-CN.md](./design.zh-CN.md), English pending) |
 | Source of truth | The Chinese document [requirements.zh-CN.md](./requirements.zh-CN.md). If the two disagree, the Chinese version wins |
 
 ## 0. Changelog

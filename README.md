@@ -116,6 +116,7 @@ Revocation is one click and takes effect in seconds. Same-user is not a separate
 
 - [Requirements (English)](./docs/requirements.md)
 - [需求文档（中文，主文档）](./docs/requirements.zh-CN.md)
+- [Architecture design (Chinese; translation pending)](./docs/design.zh-CN.md)
 
 ## Contributing
 
