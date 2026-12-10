@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft, pending review |
-| Version | v0.3 |
+| Version | v0.4 |
 | Last updated | 2026-12-10 |
 | Scope | Product requirements only. **Excludes** architecture and technology choices (technical constraints in §10) |
 | Source of truth | The Chinese document [requirements.zh-CN.md](./requirements.zh-CN.md). If the two disagree, the Chinese version wins |
@@ -15,6 +15,7 @@
 | v0.1 | 2026-12-10 | Initial draft: remote-access platform assuming a central relay, admin/member roles and agents |
 | **v0.2** | 2026-12-10 | **Rewritten from scratch.** The centralized v0.1 model is void. Replaced by a **peer-to-peer node–resource sharing model**: nodes self-identify with key pairs, trust is mutual, resources are granted per peer, and any node can relay signaling or data |
 | **v0.3** | 2026-12-10 | Introduced the **trust circle (Circle)**: same-user is transitive and forms an equivalence class rather than an edge, plus circle management and member sync requirements. Relay borrowing opens by default to "two hops along the trust chain", with quotas and circuit breakers. Added §15 decision log |
+| **v0.4** | 2026-12-11 | Circle joining is now **approval-free and instant**: circle-wide notification plus one-click removal by any member (removal is global). Removed nodes are blocklisted and re-joining needs all-member confirmation. Added join rate limiting; dropped the join-approval requirements |
 
 > ⚠️ Everything in v0.1 about "admins/members", "device enrollment codes" and "a central web console" is gone. Any remaining trace is a typo.
 
@@ -107,18 +108,24 @@ The root problem: **capabilities between machines are not treated as first-class
 | --- | --- |
 | R1 | A node may belong to **several circles**; circles **do not** transmit into each other ("my devices" and "the circle with my partner" stay separate) |
 | R2 | Joining is a **circle-level operation**: the new node immediately gains the whole circle's resources, and the whole circle gains its resources |
-| R3 | **Existing members must all confirm by default**; this can be relaxed to "auto-join with a 24-hour veto window" (off by default) |
-| R4 | Before joining, the **blast radius must be shown**: which nodes will gain access to all your resources, and which of those you have never paired with directly |
-| R5 | Removal is also circle-level, effective immediately for the whole circle, and clears the removed node's L2 relationships with every member |
+| R3 | **Joining takes effect immediately** — nobody has to approve; once applied it is broadcast and every member is notified |
+| R4 | The notification must carry the **blast radius**: who added whom, and what the new member will get; it **cannot be muted** |
+| R5 | Removal is circle-level, immediate for the whole circle, and clears the node's L2 relationships with all members |
 | R6 | Circle changes must be **broadcast and notified** to all members; offline members catch up on reconnect |
 | R7 | The member table is **eventually consistent**; on conflict, **removal wins** (safety over availability) |
 | R8 | Members trust each other automatically without re-pairing, but **reachability is still constrained by the network** — relay borrowing may be the only path |
+| R9 | A removed node goes on that circle's **blocklist**; **re-adding requires all-member confirmation** — the only high-friction operation left |
+| R10 | Join operations are **rate-limited**: N per node per hour (5 by default) to stop scripted additions |
+
+**Why no approval on join but all-member confirmation on re-join?** A mistaken join can be undone with one click, so the cost is bounded. "You kick me, I add you back" never ends. Friction is not worth it for recoverable mistakes; it is worth it for loops that can paralyze the system.
 
 **Risk that must be stated plainly**
 
 > Compromising any node in a circle means compromising the whole circle's resources. That is the price of transitivity, not a defect.
 >
-> Therefore R3 (majority/all-member confirmation) and R4 (blast-radius disclosure) are P0 security requirements, not UX polish. Without them, "tick the box and trust everything" becomes "one phished node drags everyone down".
+> The defense is three things: **R3 instant notification** (abnormal joins are seen immediately), **R4 blast radius** (people know what to look at), and **R5 one-click removal** (whoever notices can stop the bleeding). Miss any one of them and the circle has contagion but no brakes.
+>
+> The cost must be acknowledged: there is a **window** between a join taking effect and anyone noticing. That window is compressed by making notifications loud, not eliminated by adding approval friction.
 
 ### 3.4 Boundary notes
 
@@ -245,13 +252,15 @@ A single node is often both provider and consumer.
 | FR-TR-08 | Untrusted nodes may only attempt a handshake; they must not learn anything about resources | P0 | Resource requests are rejected without leaking resource names |
 | FR-TR-09 | Local alias and notes for a peer | P1 | Display-only |
 | FR-TR-10 | Create circles, add nodes, remove nodes; **a node may belong to several circles, which do not transmit** | P0 | Two circles never merge their member sets |
-| FR-TR-11 | Joining **requires confirmation from all existing members** by default; configurable to "auto-join with a 24-hour veto window" (off by default) | P0 | The joining node gets no L2 resources before confirmation |
-| FR-TR-12 | Before joining, show the **blast radius**: every node that will gain access to all your resources, flagging those you never paired with | P0 | The list matches what actually takes effect |
+| FR-TR-11 | Joining **takes effect immediately**, with no approval from anyone; the event is broadcast to every member at once | P0 | Within 10 s every member — including offline ones on reconnect — sees the event |
+| FR-TR-12 | The join notification must carry the **blast radius**: who initiated it, what the node gains, and whether any member has never paired with it | P0 | Content matches what took effect; the notification cannot be muted |
 | FR-TR-13 | Circle changes (join/remove/attribute changes) are **broadcast and notified** to all members; offline members catch up | P0 | A member offline for an hour returns to an identical member table |
 | FR-TR-14 | Removal is **circle-level**, immediate for everyone, and clears the node's L2 relationships with all members | P0 | The removed node cannot use any circle resource within 30 s |
 | FR-TR-15 | Members **trust each other automatically**, no re-pairing | P1 | New members appear in peers' lists without pairing with each of them |
 | FR-TR-16 | Member view: member list, online state, connection path, and "paired directly or not" | P1 | Visible on one screen |
 | FR-TR-17 | On member-table conflict, **removal wins** | P1 | Inconsistent states resolve to removal, with an alert |
+| FR-TR-18 | A removed node goes on the circle's blocklist; **re-adding requires all-member confirmation** | P0 | No member can re-add a blocklisted node without every member confirming |
+| FR-TR-19 | Join operations are **rate-limited** (5 per node per hour by default) | P1 | Excess requests are refused and alerted |
 
 ### 7.3 Resource model and manifest (FR-RS)
 
@@ -338,7 +347,7 @@ A single node is often both provider and consumer.
 | FR-UI-05 | Tunnel view: live path (A → B → C), latency, traffic | P1 | Multi-hop paths visualized |
 | FR-UI-06 | UI language: Chinese / English | P2 | Switchable, defaults to browser locale |
 | FR-UI-07 | Dark theme | P2 | Follows system preference |
-| FR-UI-08 | Circle page: members, pending join requests, blast-radius preview, one-click removal | P0 | Pending requests must show aliases and whether you paired directly, not bare node_ids |
+| FR-UI-08 | Circle page: members, **recent joins (who added whom)**, one-click removal, blocklist management | P0 | Join records must show aliases, the initiator and whether you paired directly — not bare node_ids |
 | FR-UI-09 | Relay status page: current quotas, usage, breaker state | P1 | One-click reset after a trip |
 
 ### 7.9 Audit and observability (FR-AUD)
@@ -368,8 +377,9 @@ A single node is often both provider and consumer.
 | SEC-09 | Minimize metadata visible to relays (no file contents, no terminal output) | P1 |
 | SEC-10 | Dependency scanning; high severity fixed within 7 days | P1 |
 | SEC-11 | DoS resistance: per-peer limits on concurrent tunnels and request rate | P1 |
-| SEC-12 | Circle joins require all-member confirmation (or an explicitly enabled fast mode), and **join messages must be signed** | P0 |
-| SEC-13 | The **blast-radius disclosure** before joining must never be skippable | P0 |
+| SEC-12 | **Join messages must be signed** and unforgeable; a forged join must be rejected by the whole circle | P0 |
+| SEC-13 | Join **notifications cannot be muted or silenced**; they must name the initiator and the blast radius | P0 |
+| SEC-17 | The blocklist must survive restarts and backup/restore | P0 |
 | SEC-14 | Relay quotas and breakers must have **secure defaults** — an unconfigured node must not become a public exit | P0 |
 | SEC-15 | A removed node gets an explicit rejection on reconnect and cannot reuse cached credentials | P0 |
 | SEC-16 | Member-table changes resist replay: sequence numbers plus validity windows | P1 |
@@ -468,11 +478,12 @@ A single node is often both provider and consumer.
 
 1. A and B are already in the circle `home`; C is A's new laptop.
 2. A pairs with C and ticks "this is mine".
-3. C's join request goes to the circle: A confirms, B is notified and confirms (all-member confirmation by default).
-4. C immediately gains all of A's and B's resources; A and B gain C's.
-5. B sees C on the member page, flagged "not paired directly"; if uneasy, B can veto or leave the circle.
+3. C joins at once and gains all of A's and B's resources; A and B gain C's. No approval needed.
+4. Everyone is notified: "A added C to home; C will gain access to all your resources", with C's alias and the fact that B never paired with C.
+5. B decides this is wrong and removes C in one click — the whole circle drops C, and C lands on the blocklist.
+6. If A later wants C back, every member must confirm.
 
-**Expected**: C paired once yet is same-user with both A and B — but every join is visible and blockable by every member.
+**Expected**: C paired once and is same-user with both A and B; joining has zero approval friction, yet any member can stop the bleeding in seconds.
 
 ### G. Relay abuse
 
@@ -494,7 +505,8 @@ A single node is often both provider and consumer.
 | Assumption | Users are comfortable with a shell and can obtain one on each machine |
 | Assumption | At least one peer is topologically reachable (manual address entry suffices) |
 | Assumption | v1 users are "my own devices plus a few friends", not a stranger network |
-| **Trade-off accepted** | Circle transitivity is **intentional**: it makes "pair once, all my machines connect" work. The price is that compromising one member exposes the circle. The mitigations are all-member confirmation, blast-radius disclosure and circle-level removal — not removing transitivity |
+| **Trade-off accepted** | Circle transitivity is **intentional**: it makes "pair once, all my machines connect" work. The price is that compromising one member exposes the circle. The mitigations are instant notification, blast-radius disclosure, one-click removal and a blocklist — not removing transitivity |
+| **Trade-off accepted** | Joining has no approval step, so a **window** exists between a join taking effect and someone noticing. That window is an explicitly accepted risk; it is compressed by conspicuous notifications, never eliminated by approval friction |
 | **Trade-off accepted** | The member table is only **eventually consistent**; there is no global authority. Conflicts resolve to removal: share too little for a while rather than share too much for a second |
 
 ## 11. Success metrics
@@ -508,7 +520,8 @@ A single node is often both provider and consumer.
 | Fallback to relay, end to end | < 5 s |
 | Data a relay can decrypt | 0 |
 | Residual access after revocation | 0 (within 30 s) |
-| Circle join confirmations acted on | ≥ 90% (notification works rather than being ignored) |
+| Join notification delivery | ≥ 99% |
+| Abnormal join to removal | < 5 min (with someone online) |
 | Circuit-breaker false positives | < 1% (normal use is not punished) |
 | Tools running side by side | From 4 down to 1 |
 
@@ -539,14 +552,14 @@ A single node is often both provider and consumer.
 | Q10 | Is `svc.rdp` in v1, or deferred? | Effort |
 | Q12 | Key algorithm and node_id encoding (e.g. Ed25519 + base32 first 12 chars)? | Identifier readability |
 | Q13 | Open-source license (MIT / Apache-2.0 / AGPL-3.0)? | Commercial boundary |
-| Q14 | Does "all-member confirmation" still apply when a circle has 1–2 members, or is a solo circle exempt? | Clicks needed for first pairing |
+| Q14 | Is "all-member confirmation to re-add a blocklisted node" too heavy? Alternative: only the remover must agree, or a 7-day cooldown lifts the block automatically | Recovery cost after a mistaken removal |
 | Q15 | Naming: keep "same user / Circle", or switch to "trust circle / share circle"? "Same user" reads like an account concept | Terminology consistency |
 
 ## 14. MoSCoW summary
 
 | Category | Items |
 | --- | --- |
-| **Must (P0)** | Identity and node_id, encrypted backup, invite + confirmation pairing, revocation, **circles (transitive full share + all-member confirmation + blast-radius disclosure + circle-level removal)**, resource model and visibility, per-resource grants with expiry, grant overview, direct connect, hole punching and fallback, signaling and data relay, **quotas and circuit breakers**, loop prevention, E2EE, file list/read, SSH, port tunneling, local console, audit, path traversal and source validation |
+| **Must (P0)** | Identity and node_id, encrypted backup, invite + confirmation pairing, revocation, **circles (transitive full share + instant join + notification and blast radius + circle-level removal + blocklist)**, resource model and visibility, per-resource grants with expiry, grant overview, direct connect, hole punching and fallback, signaling and data relay, **quotas and circuit breakers**, loop prevention, E2EE, file list/read, SSH, port tunneling, local console, audit, path traversal and source validation |
 | **Should (P1)** | File write, finer quotas, usage accounting, more than two hops, relay scope policy, reconnect, multi-address selection, health checks, log export, metrics, alias, identity retirement, member view |
 | **Could (P2)** | Remote desktop, friends-list resource, request/approve flow, third-party resource types, multi-instance, themes and i18n, QR / LAN discovery |
 | **Won't (v1)** | Central accounts, public discovery, relaying for arbitrary strangers, Windows/macOS, mobile, multi-user hosts, billing/incentives, general VPN, file sync |
@@ -565,3 +578,4 @@ A single node is often both provider and consumer.
 | D6 | Milestone order: connects → shares → reaches → borrows → ships | 2026-12-10 | See §12 |
 | D7 | **Multi-hop borrowing must be open**, otherwise the product is pointless; risk is controlled with quotas, breakers and scope policy | 2026-12-10 | v1 ceiling is two hops |
 | D8 | Stack: frontend + backend, backend in **Go**, **Linux first** | 2026-12-10 | The only fixed technical constraint |
+| D9 | **No approval on join**: immediate effect plus circle-wide notification; any member can remove in one click (global). Removed nodes are blocklisted; re-adding needs all-member confirmation | 2026-12-11 | Low friction for routine, high friction for exceptions |

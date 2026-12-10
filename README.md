@@ -21,7 +21,7 @@ Your computing is scattered across a laptop, a NAS, a work box, a VPS, a Raspber
 - A node exposes **resources** — a directory's read access, a port, an SSH service, its public IP, the ability to relay for others.
 - Nodes pair directly with an **invite code plus a confirmation code**. No account server, no admin panel.
 - A **grant** is directed, per resource, time-boxed and revocable.
-- Your own nodes join a **circle**: pair once, and every member shares everything — including members you never met. Circles are contagious by design, and gated by all-member confirmation.
+- Your own nodes join a **circle**: pair once, and every member shares everything — including members you never met. Circles are contagious by design: joins are instant, every member is notified, and anyone can undo it for everyone.
 - Any node with a public IP can **relay** signaling or ciphertext for others — the relay cannot read it. Borrowing is on by default for two hops, with quotas and circuit breakers.
 
 No center. No single point of trust. The network grows because people pair with people.
@@ -75,7 +75,9 @@ The set is extensible. A resource type is just a declared shape plus permission 
 | **L1** Peer | Invite + confirmation code | Resources marked peer-visible | Only what you grant |
 | **L2** Same circle | L1 + tick "this is mine" + circle join | Everything | Everything, including future resources |
 
-A **circle** is an equivalence class, not a chain of pairwise promises. Add your new laptop to a circle and it is immediately same-user with every other member — including the NAS it has never talked to. That is the whole point, and it is also the risk: one compromised member exposes the circle. So a join needs **every existing member's confirmation**, shows a **blast-radius preview** first, and removal is circle-wide and instant.
+A **circle** is an equivalence class, not a chain of pairwise promises. Add your new laptop to a circle and it is immediately same-user with every other member — including the NAS it has never talked to. That is the whole point, and it is also the risk: one compromised member exposes the circle.
+
+So joining needs **nobody's approval** — it takes effect at once and everyone is notified. If any single member dislikes it, **one click removes it for the whole circle**. The removed node is blocklisted and needs unanimous consent to return: low friction for the routine, high friction for the exception.
 
 Revocation is one click and takes effect in seconds. Same-user is not a separate system — it just collapses per-resource grants into "all of it".
 
