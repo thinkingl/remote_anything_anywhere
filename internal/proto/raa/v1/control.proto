@@ -1,0 +1,41 @@
+syntax = "proto3";
+
+// Package raa.v1 is the node-to-node control protocol.
+//
+// The wire never carries an algorithm identifier: which suite is in use is
+// settled by the relationship key or, for first contact, by trial decryption
+// (see docs/design.zh-CN.md §6.7). These messages are the plaintext inside
+// that envelope, not the envelope itself.
+package raa.v1;
+
+option go_package = "github.com/thinkingl/remote_anything_anywhere/internal/proto/raav1";
+
+// Hello opens the control stream. The sender states who it claims to be; the
+// receiver must verify node_id against public_key and against the TLS
+// certificate, never trust the claim.
+message Hello {
+  uint32 protocol_version = 1;
+  string node_id = 2;
+  bytes public_key = 3;
+  // nonce binds the acknowledgement to this session, so a recorded ack cannot
+  // be replayed into a new one.
+  bytes nonce = 4;
+  repeated string features = 5;
+}
+
+// HelloAck is the responder's reply. proof is a signature over
+// "raa/v1/ack" || client_nonce || server_nonce under the responder's identity
+// key, which proves possession of the key rather than mere presentation.
+message HelloAck {
+  uint32 protocol_version = 1;
+  string node_id = 2;
+  bytes public_key = 3;
+  bytes nonce = 4;
+  bytes proof = 5;
+}
+
+// Reject terminates the handshake with a coarse reason. Reasons are
+// deliberately vague: a precise error message is a probing oracle.
+message Reject {
+  string reason = 1;
+}
