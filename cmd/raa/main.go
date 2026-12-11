@@ -23,6 +23,7 @@ import (
 	"github.com/thinkingl/remote_anything_anywhere/internal/node"
 	"github.com/thinkingl/remote_anything_anywhere/internal/pairing"
 	"github.com/thinkingl/remote_anything_anywhere/internal/paths"
+	"github.com/thinkingl/remote_anything_anywhere/internal/peersync"
 	raav1 "github.com/thinkingl/remote_anything_anywhere/internal/proto/raav1"
 	"github.com/thinkingl/remote_anything_anywhere/internal/resource"
 	"github.com/thinkingl/remote_anything_anywhere/internal/store"
@@ -50,6 +51,7 @@ Commands:
   invite [--listen]   mint a pairing invite and wait for one joiner
   pair --code <code>  join using an invite and compare the confirmation code
   call --addr <addr>  invoke a resource on a peer (requires a grant, or same cluster)
+  sync --addr <addr>  exchange cluster membership with a peer
   peers               list remembered peers
   grant --peer <id>   grant a peer access to a resource (use --revoke to remove)
   version             print the version
@@ -127,6 +129,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return cmdPair(layout, cmdArgs, stdout, stderr)
 	case "call":
 		return cmdCall(layout, cmdArgs, stdout, stderr)
+	case "sync":
+		return cmdSync(layout, cmdArgs, stdout, stderr)
 	case "peers":
 		return cmdPeers(layout, stdout, stderr)
 	case "grant":
@@ -487,6 +491,15 @@ func cmdCall(layout paths.Layout, args []string, stdout, stderr io.Writer) int {
 	}
 	defer conn.Close()
 
+	// Membership converges lazily: sync before asking for anything, so a
+	// peer that has never seen this node still recognises it by the time the
+	// request arrives. A failure here is not fatal -- friends are not cluster
+	// members, and the peer may already know us.
+	if err := peersync.Exchange(ctx, conn, n.Store, n.ClusterID, n.ID.ID); err != nil &&
+		!errors.Is(err, peersync.ErrDifferentCluster) {
+		fmt.Fprintf(stderr, "raa: note: cluster sync failed: %v\n", err)
+	}
+
 	stream, err := conn.QUIC().OpenStreamSync(ctx)
 	if err != nil {
 		fmt.Fprintf(stderr, "raa: %v\n", err)
@@ -498,7 +511,9 @@ func cmdCall(layout paths.Layout, args []string, stdout, stderr io.Writer) int {
 	if *payload != "" {
 		open.Args = []byte(*payload)
 	}
-	if err := wire.WriteFrame(stream, open); err != nil {
+	if err := wire.WriteFrame(stream, &raav1.StreamOpen{
+		Kind: &raav1.StreamOpen_Resource{Resource: open},
+	}); err != nil {
 		fmt.Fprintf(stderr, "raa: %v\n", err)
 		return 1
 	}
@@ -585,6 +600,49 @@ func openStoreWithoutLock(layout paths.Layout) (*identity.Identity, *store.Store
 		return nil, nil, err
 	}
 	return id, db, nil
+}
+
+func cmdSync(layout paths.Layout, args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("sync", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	addr := fs.String("addr", "", "peer address, host:port")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *addr == "" {
+		fmt.Fprintln(stderr, "raa: sync requires --addr")
+		return 2
+	}
+
+	n, err := node.Open(layout, node.Options{})
+	if err != nil {
+		fmt.Fprintf(stderr, "raa: %v\n", err)
+		return 1
+	}
+	defer n.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	conn, err := transport.DialWithRetry(ctx, *addr, n.ID, 3)
+	if err != nil {
+		fmt.Fprintf(stderr, "raa: %v\n", err)
+		return 1
+	}
+	defer conn.Close()
+
+	if err := peersync.Exchange(ctx, conn, n.Store, n.ClusterID, n.ID.ID); err != nil {
+		fmt.Fprintf(stderr, "raa: %v\n", err)
+		return 1
+	}
+
+	peers, err := n.Store.ListPeers()
+	if err != nil {
+		fmt.Fprintf(stderr, "raa: %v\n", err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "synced; %d peers known\n", len(peers))
+	return 0
 }
 
 func cmdPeers(layout paths.Layout, stdout, stderr io.Writer) int {

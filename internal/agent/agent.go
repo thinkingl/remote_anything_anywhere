@@ -11,8 +11,10 @@ import (
 	"io"
 	"time"
 
+	"github.com/thinkingl/remote_anything_anywhere/internal/cluster"
 	"github.com/thinkingl/remote_anything_anywhere/internal/identity"
 	"github.com/thinkingl/remote_anything_anywhere/internal/node"
+	"github.com/thinkingl/remote_anything_anywhere/internal/peersync"
 	"github.com/thinkingl/remote_anything_anywhere/internal/policy"
 	raav1 "github.com/thinkingl/remote_anything_anywhere/internal/proto/raav1"
 	"github.com/thinkingl/remote_anything_anywhere/internal/resource"
@@ -56,12 +58,22 @@ func (a *Agent) handleStream(ctx context.Context, conn *transport.Conn, stream i
 }) {
 	defer stream.Close()
 
-	var open raav1.ResourceOpen
-	if err := wire.ReadFrame(stream, &open); err != nil {
+	var opener raav1.StreamOpen
+	if err := wire.ReadFrame(stream, &opener); err != nil {
 		return // the peer went away mid-request; nothing to report to
 	}
 
-	res, sess, err := a.authorize(conn.Peer.NodeID, &open)
+	if req := opener.GetClusterSync(); req != nil {
+		a.handleClusterSync(ctx, stream, req)
+		return
+	}
+	open := opener.GetResource()
+	if open == nil {
+		_ = wire.WriteFrame(stream, &raav1.ResourceReply{Ok: false, Error: "unknown request"})
+		return
+	}
+
+	res, sess, err := a.authorize(conn.Peer.NodeID, open)
 	if err != nil {
 		_ = wire.WriteFrame(stream, &raav1.ResourceReply{Ok: false, Error: err.Error()})
 		a.record(conn.Peer.NodeID, open.GetResourceId(), "denied", err.Error())
@@ -81,6 +93,73 @@ func (a *Agent) handleStream(ctx context.Context, conn *transport.Conn, stream i
 		a.record(conn.Peer.NodeID, open.GetResourceId(), "ok", open.GetOp())
 	}
 	_ = wire.WriteFrame(stream, end)
+}
+
+// handleClusterSync merges the peer's membership log and answers with ours.
+//
+// Both directions matter: the caller learns members it was missing, and we
+// learn members we were missing, in one round trip with no broadcast.
+func (a *Agent) handleClusterSync(ctx context.Context, stream interface {
+	Write([]byte) (int, error)
+}, req *raav1.ClusterSyncRequest) {
+	respond := func(resp *raav1.ClusterSyncResponse) {
+		_ = wire.WriteFrame(stream, resp)
+	}
+
+	if req.GetClusterId() != a.Node.ClusterID {
+		respond(&raav1.ClusterSyncResponse{Error: "different cluster"})
+		return
+	}
+
+	events := make([]store.ClusterEvent, 0, len(req.GetEvents()))
+	for _, e := range req.GetEvents() {
+		events = append(events, store.ClusterEvent{
+			ClusterID:  e.GetClusterId(),
+			Seq:        e.GetSeq(),
+			Type:       store.EventType(e.GetType()),
+			SubjectID:  e.GetSubjectId(),
+			SubjectKey: e.GetSubjectKey(),
+			ByID:       e.GetById(),
+			ByKey:      e.GetByKey(),
+			Sig:        e.GetSig(),
+			TS:         e.GetTs(),
+		})
+	}
+
+	members, err := cluster.Verify(events)
+	if err != nil {
+		respond(&raav1.ClusterSyncResponse{Error: "invalid log"})
+		return
+	}
+	if err := a.Node.Store.InsertClusterEvents(events); err != nil {
+		respond(&raav1.ClusterSyncResponse{Error: "storage error"})
+		return
+	}
+	if err := peersync.RecordMembers(a.Node.Store, a.Node.ClusterID, members, a.Node.ID.ID); err != nil {
+		respond(&raav1.ClusterSyncResponse{Error: "storage error"})
+		return
+	}
+
+	own, err := a.Node.Store.ListClusterEvents(a.Node.ClusterID)
+	if err != nil {
+		respond(&raav1.ClusterSyncResponse{Error: "storage error"})
+		return
+	}
+	resp := &raav1.ClusterSyncResponse{}
+	for _, e := range own {
+		resp.Events = append(resp.Events, &raav1.ClusterEvent{
+			ClusterId:  e.ClusterID,
+			Seq:        e.Seq,
+			Type:       string(e.Type),
+			SubjectId:  e.SubjectID,
+			SubjectKey: e.SubjectKey,
+			ById:       e.ByID,
+			ByKey:      e.ByKey,
+			Sig:        e.Sig,
+			Ts:         e.TS,
+		})
+	}
+	respond(resp)
 }
 
 func (a *Agent) authorize(peerID identity.NodeID, open *raav1.ResourceOpen) (resource.Resource, *resource.Session, error) {

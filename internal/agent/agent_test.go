@@ -118,7 +118,10 @@ func (f *fixture) call(t *testing.T, resourceID, op, args string) (string, error
 	}
 	defer stream.Close()
 
-	if err := wire.WriteFrame(stream, &raav1.ResourceOpen{ResourceId: resourceID, Op: op, Args: []byte(args)}); err != nil {
+	open := &raav1.ResourceOpen{ResourceId: resourceID, Op: op, Args: []byte(args)}
+	if err := wire.WriteFrame(stream, &raav1.StreamOpen{
+		Kind: &raav1.StreamOpen_Resource{Resource: open},
+	}); err != nil {
 		t.Fatalf("write open: %v", err)
 	}
 	var reply raav1.ResourceReply

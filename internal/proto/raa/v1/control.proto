@@ -122,3 +122,25 @@ message ClusterEvent {
 message ClusterSync {
   repeated ClusterEvent events = 1;
 }
+
+// StreamOpen is the first frame of any application stream, so the receiver can
+// tell a resource request from a membership sync without guessing.
+message StreamOpen {
+  oneof kind {
+    ResourceOpen resource = 1;
+    ClusterSyncRequest cluster_sync = 2;
+  }
+}
+
+// ClusterSyncRequest carries the sender's membership log; the responder answers
+// with its own. Both sides merge, which is how membership converges without any
+// node having to broadcast.
+message ClusterSyncRequest {
+  string cluster_id = 1;
+  repeated ClusterEvent events = 2;
+}
+
+message ClusterSyncResponse {
+  repeated ClusterEvent events = 1;
+  string error = 2;
+}
