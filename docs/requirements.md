@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft, pending review |
-| Version | v0.6 |
+| Version | v0.7 |
 | Last updated | 2026-12-10 |
 | Scope | Product requirements only. **Excludes** architecture and technology choices (technical constraints in §10; see [design.zh-CN.md](./design.zh-CN.md), English pending) |
 | Source of truth | The Chinese document [requirements.zh-CN.md](./requirements.zh-CN.md). If the two disagree, the Chinese version wins |
@@ -18,6 +18,7 @@
 | **v0.4** | 2026-12-11 | Circle joining is now **approval-free and instant**: circle-wide notification plus one-click removal by any member (removal is global). Removed nodes are blocklisted and re-joining needs all-member confirmation. Added join rate limiting; dropped the join-approval requirements |
 | **v0.5** | 2026-12-11 | "Same user" is redefined as a **user cluster**: same-user nodes are instances of one subject, so besides full resource sharing they also share **management authority** (each may administer the others) and **social identity** (friendships propagate across the cluster). Circles are replaced by clusters; one cluster per node instead of several circles. Cluster authentication is explicitly deferred to v1.1 |
 | **v0.6** | 2026-12-12 | Review feedback: added an optional **markerless transport profile** (P2) — frames carry no magic, version or algorithm id, are fixed-length and randomly padded, and algorithms are agreed by candidate set plus decrypt-and-verify. Also states that "no fingerprint" is not "censorship resistance", which stays an explicit non-goal |
+| **v0.7** | 2026-12-12 | Follow-up: (1) frame length becomes **randomised padding within size classes**, with the length distribution required to be independent of the algorithm; (2) added **relationship keys** — each pair of nodes holds its own communication key pair, signed by the identity key, rotatable per relationship; (3) forward secrecy is explicitly provided by per-session ephemeral DH, not by static keys |
 
 > ⚠️ Everything in v0.1 about "admins/members", "device enrollment codes" and "a central web console" is gone. Any remaining trace is a typo.
 
@@ -277,6 +278,8 @@ A single node is often both provider and consumer; any cluster member may act on
 | FR-TR-19 | The member table is **eventually consistent**; on conflict, **removal wins** | P1 | Inconsistent states resolve to removal, with an alert |
 | FR-TR-20 | Join operations are **rate-limited** (5 per node per hour by default) | P1 | Excess requests are refused and alerted |
 | FR-TR-21 | When the peer is a cluster, the two clusters **fully interconnect** (members connect pairwise) without per-pair pairing | P1 | Any two members can eventually communicate |
+| FR-TR-22 | When a relationship is created (friend or cluster join), each side generates a **relationship key** and exchanges public halves, signed by the identity key | P1 | Keys without a valid signature are rejected; every pair has a distinct key |
+| FR-TR-23 | Relationship keys are **rotatable**, affecting only that peer | P1 | The old key stops working; other relationships are unaffected |
 
 ### 7.3 Resource model and manifest (FR-RS)
 
@@ -317,7 +320,8 @@ A single node is often both provider and consumer; any cluster member may act on
 | FR-NET-07 | Reconnect after brief interruptions without dropping the session | P1 | Recovers within 30 s |
 | FR-NET-08 | Try multiple candidate addresses in parallel, pick the lowest latency | P1 | Relays are used only when direct is not possible |
 | FR-NET-09 | Keepalive and half-open detection | P1 | A crashed peer is detected within 60 s |
-| FR-NET-10 | Optional **markerless transport profile**: frames carry no magic, version or algorithm id, are fixed length and randomly padded | P2 | Captures reveal nothing about the algorithm; frame length never varies with it |
+| FR-NET-10 | Optional **markerless transport profile**: frames carry no magic, version or algorithm id; length is drawn at random from size classes and padded | P2 | Captures reveal nothing about the algorithm; the length distribution is independent of it |
+| FR-NET-12 | **Forward secrecy**: every session key must be derived with a fresh ephemeral DH contribution | P1 | Leaking a static key cannot decrypt past sessions |
 | FR-NET-11 | Algorithm agreement is **never negotiated in the clear**: both sides use a candidate set plus decrypt-and-verify | P2 | No algorithm field exists on the wire; both sides can independently verify the outcome |
 
 ### 7.6 Relaying and multi-hop (FR-RLY)
@@ -626,7 +630,7 @@ A single node is often both provider and consumer; any cluster member may act on
 | Category | Items |
 | --- | --- |
 | **Must (P0)** | Identity and node_id, encrypted backup, invite + confirmation pairing, **clusters (resources/administration/social triple + instant join + notification and blast radius + credential invalidation on removal + blocklist)**, **cluster-wide friend propagation**, traceable administration, resource model and visibility, per-resource grants with expiry, grant overview, direct connect, hole punching and fallback, signaling and data relay, **quotas and circuit breakers**, loop prevention, E2EE, file list/read, SSH, port tunneling, local console, audit, path traversal and source validation |
-| **Should (P1)** | File write, finer quotas, usage accounting, more than two hops, relay scope policy, reconnect, multi-address selection, health checks, log export, metrics, alias, identity retirement, cluster member view, aggregated friends view, confirmation for sensitive admin actions |
+| **Should (P1)** | File write, finer quotas, usage accounting, more than two hops, relay scope policy, reconnect, multi-address selection, health checks, log export, metrics, alias, identity retirement, cluster member view, aggregated friends view, confirmation for sensitive admin actions, **relationship keys and forward secrecy** |
 | **Could (P2)** | Remote desktop, friends-list resource, request/approve flow, third-party resource types, multi-instance, themes and i18n, QR / LAN discovery, **cluster authentication (v1.1)**, read-only member tier, **markerless transport profile** |
 | **Won't (v1)** | Central accounts, public discovery, relaying for arbitrary strangers, Windows/macOS, mobile, multi-user hosts, billing/incentives, general VPN, file sync |
 
