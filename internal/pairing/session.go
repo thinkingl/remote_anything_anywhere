@@ -34,6 +34,9 @@ type Config struct {
 	// Returning false aborts the pairing. It must be set.
 	Confirm func(sas string) (bool, error)
 
+	// Transport selects the link type; empty means auto.
+	Transport transport.Mode
+
 	// Now is injected for tests; nil means time.Now.
 	Now func() time.Time
 }
@@ -56,7 +59,13 @@ type Result struct {
 //
 // The invite must have been minted by this node: a pairing where the advertised
 // identity is not ours would let a peer bind to a node id we cannot sign for.
-func Accept(ctx context.Context, cfg Config, srv *transport.Server, inv *Invite) (Result, error) {
+// Acceptor is satisfied by both the QUIC server and the TCP server, so pairing
+// works over whichever transport the network allows.
+type Acceptor interface {
+	Accept(ctx context.Context) (transport.Link, error)
+}
+
+func Accept(ctx context.Context, cfg Config, srv Acceptor, inv *Invite) (Result, error) {
 	if err := checkConfig(cfg); err != nil {
 		return Result{}, err
 	}
@@ -73,12 +82,12 @@ func Accept(ctx context.Context, cfg Config, srv *transport.Server, inv *Invite)
 	}
 	defer conn.Close()
 
-	joiner := conn.Peer
+	joiner := conn.PeerInfo()
 	if joiner.NodeID == cfg.ID.ID {
 		return Result{}, fmt.Errorf("pairing: refusing to pair a node with itself")
 	}
 
-	stream, err := conn.QUIC().AcceptStream(ctx)
+	stream, err := conn.AcceptStream(ctx)
 	if err != nil {
 		return Result{}, fmt.Errorf("pairing: accept stream: %w", err)
 	}
@@ -167,7 +176,7 @@ func Join(ctx context.Context, cfg Config, inviteText string) (Result, error) {
 		return Result{}, fmt.Errorf("pairing: that invite belongs to this node")
 	}
 
-	conn, addr, err := dialAny(ctx, inv.Addresses, cfg.ID)
+	conn, addr, err := dialAny(ctx, inv.Addresses, cfg.ID, cfg.transportMode())
 	if err != nil {
 		return Result{}, err
 	}
@@ -175,11 +184,12 @@ func Join(ctx context.Context, cfg Config, inviteText string) (Result, error) {
 
 	// The invite names an identity; the connection must present exactly that
 	// one, or the code on screen would be meaningless.
-	if conn.Peer.NodeID != inv.NodeID || !bytes.Equal(conn.Peer.PublicKey, inv.PublicKey) {
-		return Result{}, fmt.Errorf("pairing: connected to %s, but the invite names %s", conn.Peer.NodeID, inv.NodeID)
+	linkPeer := conn.PeerInfo()
+	if linkPeer.NodeID != inv.NodeID || !bytes.Equal(linkPeer.PublicKey, inv.PublicKey) {
+		return Result{}, fmt.Errorf("pairing: connected to %s, but the invite names %s", linkPeer.NodeID, inv.NodeID)
 	}
 
-	stream, err := conn.QUIC().OpenStreamSync(ctx)
+	stream, err := conn.OpenStream(ctx)
 	if err != nil {
 		return Result{}, fmt.Errorf("pairing: open stream: %w", err)
 	}
@@ -367,16 +377,25 @@ func recordPeer(cfg Config, peer store.Peer, side string) error {
 	return err
 }
 
-func dialAny(ctx context.Context, addrs []string, id *identity.Identity) (*transport.Conn, string, error) {
+func dialAny(ctx context.Context, addrs []string, id *identity.Identity, mode transport.Mode) (transport.Link, string, error) {
 	var lastErr error
 	for _, addr := range addrs {
-		conn, err := transport.Dial(ctx, addr, id)
+		conn, err := transport.DialMode(ctx, addr, id, mode)
 		if err == nil {
 			return conn, addr, nil
 		}
 		lastErr = err
 	}
 	return nil, "", fmt.Errorf("pairing: no advertised address was reachable: %w", lastErr)
+}
+
+// transportMode returns the configured mode, defaulting to auto so a UDP-blocked
+// network falls back to TCP without the user having to know.
+func (c Config) transportMode() transport.Mode {
+	if c.Transport == "" {
+		return transport.ModeAuto
+	}
+	return c.Transport
 }
 
 func sendResult(stream interface{ Write([]byte) (int, error) }, ok bool, reason string) error {

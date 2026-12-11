@@ -96,7 +96,7 @@ func (f *fixture) serve(t *testing.T) {
 			if err != nil {
 				return
 			}
-			go f.agent.HandleConn(ctx, conn)
+			go f.agent.HandleLink(ctx, conn)
 		}
 	}()
 }
@@ -112,7 +112,7 @@ func (f *fixture) call(t *testing.T, resourceID, op, args string) (string, error
 	}
 	defer conn.Close()
 
-	stream, err := conn.QUIC().OpenStreamSync(ctx)
+	stream, err := conn.OpenStream(ctx)
 	if err != nil {
 		t.Fatalf("open stream: %v", err)
 	}

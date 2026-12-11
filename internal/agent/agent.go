@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sync"
 	"time"
 
 	"github.com/thinkingl/remote_anything_anywhere/internal/cluster"
@@ -39,23 +40,31 @@ func (a *Agent) now() time.Time {
 	return time.Now()
 }
 
-// HandleConn serves streams on one connection until it closes.
-func (a *Agent) HandleConn(ctx context.Context, conn *transport.Conn) {
-	defer conn.Close()
+// HandleLink serves streams on one link until it closes.
+//
+// A TCP link carries exactly one stream, so the wait group matters: closing the
+// link before its handler finishes would truncate the response.
+func (a *Agent) HandleLink(ctx context.Context, link transport.Link) {
+	defer link.Close()
+
+	var wg sync.WaitGroup
+	defer wg.Wait()
+
+	peerID := link.PeerInfo().NodeID
 	for {
-		stream, err := conn.QUIC().AcceptStream(ctx)
+		stream, err := link.AcceptStream(ctx)
 		if err != nil {
 			return
 		}
-		go a.handleStream(ctx, conn, stream)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			a.handleStream(ctx, peerID, stream)
+		}()
 	}
 }
 
-func (a *Agent) handleStream(ctx context.Context, conn *transport.Conn, stream interface {
-	Read([]byte) (int, error)
-	Write([]byte) (int, error)
-	Close() error
-}) {
+func (a *Agent) handleStream(ctx context.Context, peerID identity.NodeID, stream transport.Stream) {
 	defer stream.Close()
 
 	var opener raav1.StreamOpen
@@ -73,10 +82,10 @@ func (a *Agent) handleStream(ctx context.Context, conn *transport.Conn, stream i
 		return
 	}
 
-	res, sess, err := a.authorize(conn.Peer.NodeID, open)
+	res, sess, err := a.authorize(peerID, open)
 	if err != nil {
 		_ = wire.WriteFrame(stream, &raav1.ResourceReply{Ok: false, Error: err.Error()})
-		a.record(conn.Peer.NodeID, open.GetResourceId(), "denied", err.Error())
+		a.record(peerID, open.GetResourceId(), "denied", err.Error())
 		return
 	}
 	if err := wire.WriteFrame(stream, &raav1.ResourceReply{Ok: true}); err != nil {
@@ -88,9 +97,9 @@ func (a *Agent) handleStream(ctx context.Context, conn *transport.Conn, stream i
 	end := &raav1.ResourceFrame{End: true}
 	if err != nil {
 		end.Error = err.Error()
-		a.record(conn.Peer.NodeID, open.GetResourceId(), "error", err.Error())
+		a.record(peerID, open.GetResourceId(), "error", err.Error())
 	} else {
-		a.record(conn.Peer.NodeID, open.GetResourceId(), "ok", open.GetOp())
+		a.record(peerID, open.GetResourceId(), "ok", open.GetOp())
 	}
 	_ = wire.WriteFrame(stream, end)
 }

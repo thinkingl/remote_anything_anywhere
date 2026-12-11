@@ -3,6 +3,7 @@ package pairing
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -324,5 +325,67 @@ func TestClusterPairingAdoptsTheInviterCluster(t *testing.T) {
 	}
 	if peer.Relation != store.RelationCluster {
 		t.Fatalf("relation = %q, want cluster", peer.Relation)
+	}
+}
+
+func TestPairingOverTCP(t *testing.T) {
+	open := func() *node.Node {
+		root := t.TempDir()
+		n, err := node.Open(paths.Layout{
+			Instance: paths.DefaultInstance,
+			DataRoot: root,
+			LockFile: filepath.Join(root, "instance.lock"),
+			DBFile:   filepath.Join(root, "raa.db"),
+		}, node.Options{CreateIdentity: true})
+		if err != nil {
+			t.Fatalf("open node: %v", err)
+		}
+		t.Cleanup(func() { n.Close() })
+		return n
+	}
+	inviter := open()
+	joiner := open()
+
+	// The transport is the only difference from the QUIC test: same protocol,
+	// same handshake, no UDP.
+	srv, err := transport.ListenTCP("127.0.0.1:0", inviter.ID)
+	if err != nil {
+		t.Fatalf("ListenTCP: %v", err)
+	}
+	t.Cleanup(func() { srv.Close() })
+
+	inv, err := NewInvite(inviter.ID, []string{srv.Addr().String()}, KindFriend, "", 30*time.Minute, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, _ := inv.String()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := Accept(ctx, Config{
+			ID: inviter.ID, Store: inviter.Store,
+			Confirm: func(string) (bool, error) { return true, nil },
+		}, srv, inv)
+		done <- err
+	}()
+
+	res, err := Join(ctx, Config{
+		ID: joiner.ID, Store: joiner.Store, Transport: transport.ModeTCP,
+		Confirm: func(string) (bool, error) { return true, nil },
+	}, code)
+	if err != nil {
+		t.Fatalf("Join over TCP: %v", err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("Accept over TCP: %v", err)
+	}
+	if res.Peer.NodeID != inviter.ID.ID {
+		t.Fatalf("paired with %s", res.Peer.NodeID)
+	}
+	if _, err := joiner.Store.GetPeer(inviter.ID.ID); err != nil {
+		t.Fatalf("joiner did not record the inviter: %v", err)
 	}
 }

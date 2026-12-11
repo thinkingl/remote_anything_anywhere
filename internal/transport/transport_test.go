@@ -2,6 +2,8 @@ package transport
 
 import (
 	"context"
+	"errors"
+	"io"
 	"net"
 	"testing"
 	"time"
@@ -39,7 +41,7 @@ func TestHandshakeEstablishesMutualIdentity(t *testing.T) {
 	defer cancel()
 
 	type accepted struct {
-		conn *Conn
+		conn Link
 		err  error
 	}
 	done := make(chan accepted, 1)
@@ -54,7 +56,7 @@ func TestHandshakeEstablishesMutualIdentity(t *testing.T) {
 	}
 	defer client.Close()
 
-	if got, want := client.Peer.NodeID, serverID.ID; got != want {
+	if got, want := client.PeerInfo().NodeID, serverID.ID; got != want {
 		t.Fatalf("client saw peer %s, want %s", got, want)
 	}
 
@@ -64,7 +66,7 @@ func TestHandshakeEstablishesMutualIdentity(t *testing.T) {
 	}
 	defer res.conn.Close()
 
-	if got, want := res.conn.Peer.NodeID, clientID.ID; got != want {
+	if got, want := res.conn.PeerInfo().NodeID, clientID.ID; got != want {
 		t.Fatalf("server saw peer %s, want %s", got, want)
 	}
 }
@@ -142,5 +144,84 @@ func TestValidateAckRejectsForgedProof(t *testing.T) {
 	forged.Proof[len(forged.Proof)-1] = 0xff
 	if _, err := validateAck(forged, id.Public, clientNonce); err == nil {
 		t.Fatal("ack with a forged proof was accepted")
+	}
+}
+
+func TestTCPLinkCarriesExactlyOneStream(t *testing.T) {
+	serverID := newIdentity(t)
+	clientID := newIdentity(t)
+
+	srv, err := ListenTCP("127.0.0.1:0", serverID)
+	if err != nil {
+		t.Fatalf("ListenTCP: %v", err)
+	}
+	t.Cleanup(func() { srv.Close() })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	accepted := make(chan Link, 1)
+	go func() {
+		link, err := srv.Accept(ctx)
+		if err != nil {
+			accepted <- nil
+			return
+		}
+		accepted <- link
+	}()
+
+	client, err := DialTCP(ctx, srv.Addr().String(), clientID)
+	if err != nil {
+		t.Fatalf("DialTCP: %v", err)
+	}
+	defer client.Close()
+
+	if got, want := client.PeerInfo().NodeID, serverID.ID; got != want {
+		t.Fatalf("client saw %s, want %s", got, want)
+	}
+	if client.Mode() != "tcp" {
+		t.Fatalf("mode = %q", client.Mode())
+	}
+
+	var serverLink Link
+	select {
+	case serverLink = <-accepted:
+	case <-ctx.Done():
+		t.Fatal("server did not accept")
+	}
+	if serverLink == nil {
+		t.Fatal("server accept failed")
+	}
+	defer serverLink.Close()
+	if got, want := serverLink.PeerInfo().NodeID, clientID.ID; got != want {
+		t.Fatalf("server saw %s, want %s", got, want)
+	}
+
+	// The server takes the single stream, the client writes a frame into it.
+	echo := make(chan string, 1)
+	go func() {
+		stream, err := serverLink.AcceptStream(ctx)
+		if err != nil {
+			echo <- ""
+			return
+		}
+		buf := make([]byte, 4)
+		_, _ = io.ReadFull(stream, buf)
+		echo <- string(buf)
+	}()
+
+	stream, err := client.OpenStream(ctx)
+	if err != nil {
+		t.Fatalf("OpenStream: %v", err)
+	}
+	if _, err := stream.Write([]byte("ping")); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if got := <-echo; got != "ping" {
+		t.Fatalf("server read %q", got)
+	}
+
+	if _, err := client.OpenStream(ctx); !errors.Is(err, ErrStreamUsed) {
+		t.Fatalf("second OpenStream: got %v, want ErrStreamUsed", err)
 	}
 }

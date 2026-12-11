@@ -274,17 +274,27 @@ func cmdServe(layout paths.Layout, cfg *config.Config, args []string, stdout, st
 
 	ag := &agent.Agent{Node: n, Registry: registry}
 
-	srv, err := transport.Listen(*listen, n.ID)
+	quicSrv, err := transport.Listen(*listen, n.ID)
 	if err != nil {
 		fmt.Fprintf(stderr, "raa: %v\n", err)
 		return 1
 	}
-	defer srv.Close()
-	srv.OnReject = func(err error) {
+	defer quicSrv.Close()
+	quicSrv.OnReject = func(err error) {
 		// Peer-supplied detail stays at debug level; the message here is
 		// already opaque.
 		fmt.Fprintf(stderr, "rejected a connection: %v\n", err)
 	}
+
+	// The same address and port on TCP: networks that drop UDP can still reach
+	// this node. Both listeners share the port number, not the protocol.
+	tcpSrv, err := transport.ListenTCP(*listen, n.ID)
+	if err != nil {
+		fmt.Fprintf(stderr, "raa: %v\n", err)
+		return 1
+	}
+	defer tcpSrv.Close()
+	tcpSrv.OnReject = quicSrv.OnReject
 
 	token, err := console.LoadOrCreateToken(layout.ConsoleTokenFile)
 	if err != nil {
@@ -308,29 +318,46 @@ func cmdServe(layout paths.Layout, cfg *config.Config, args []string, stdout, st
 		}
 	}()
 
-	if err := writeEndpoint(layout, n, srv.Addr().String(), consoleSrv.Addr().String(), stdout, stderr); err != nil {
+	if err := writeEndpoint(layout, n, quicSrv.Addr().String(), consoleSrv.Addr().String(), stdout, stderr); err != nil {
 		return 1
 	}
 
 	fmt.Fprintf(stdout, "node_id:  %s\n", n.ID.ID)
-	fmt.Fprintf(stdout, "listening on %s\n", srv.Addr())
+	fmt.Fprintf(stdout, "listening on %s (quic + tcp)\n", quicSrv.Addr())
 	fmt.Fprintf(stdout, "console:  http://%s\n", consoleSrv.Addr())
 
-	for {
-		conn, err := srv.Accept(ctx)
-		if err != nil {
-			if errors.Is(err, context.Canceled) {
-				return 0
+	serveLinks(ctx, quicSrv, n, ag, stdout, stderr)
+	serveLinks(ctx, tcpSrv, n, ag, stdout, stderr)
+
+	// Both accept loops run in the background; the process must stay alive
+	// until a signal arrives, or the listeners vanish immediately.
+	<-ctx.Done()
+	return 0
+}
+
+// acceptor is shared by the QUIC and TCP servers.
+type acceptor interface {
+	Accept(ctx context.Context) (transport.Link, error)
+}
+
+// serveLinks runs one accept loop in the background.
+func serveLinks(ctx context.Context, srv acceptor, n *node.Node, ag *agent.Agent, stdout, stderr io.Writer) {
+	go func() {
+		for {
+			conn, err := srv.Accept(ctx)
+			if err != nil {
+				if ctx.Err() != nil || errors.Is(err, context.Canceled) {
+					return
+				}
+				fmt.Fprintf(stderr, "raa: accept: %v\n", err)
+				continue
 			}
-			fmt.Fprintf(stderr, "raa: accept: %v\n", err)
-			return 1
+			fmt.Fprintf(stdout, "peer %s from %s (%s)\n", conn.PeerInfo().NodeID, conn.RemoteAddr(), conn.Mode())
+			_ = n.Audit(conn.PeerInfo().NodeID.Raw(), n.ID.ID.Raw(), "peer.connect", "ok",
+				`{"addr":"`+conn.RemoteAddr().String()+`","transport":"`+conn.Mode()+`"}`)
+			go ag.HandleLink(ctx, conn)
 		}
-		fmt.Fprintf(stdout, "peer %s from %s\n", conn.Peer.NodeID, conn.RemoteAddr())
-		if err := n.Audit(conn.Peer.NodeID.Raw(), n.ID.ID.Raw(), "peer.connect", "ok", `{"addr":"`+conn.RemoteAddr().String()+`"}`); err != nil {
-			fmt.Fprintf(stderr, "raa: audit: %v\n", err)
-		}
-		go ag.HandleConn(ctx, conn)
-	}
+	}()
 }
 
 func cmdInvite(layout paths.Layout, args []string, stdout, stderr io.Writer) int {
@@ -353,18 +380,24 @@ func cmdInvite(layout paths.Layout, args []string, stdout, stderr io.Writer) int
 	}
 	defer n.Close()
 
-	srv, err := transport.Listen(*listen, n.ID)
+	quicSrv, err := transport.Listen(*listen, n.ID)
 	if err != nil {
 		fmt.Fprintf(stderr, "raa: %v\n", err)
 		return 1
 	}
-	defer srv.Close()
+	defer quicSrv.Close()
+	tcpSrv, err := transport.ListenTCP(*listen, n.ID)
+	if err != nil {
+		fmt.Fprintf(stderr, "raa: %v\n", err)
+		return 1
+	}
+	defer tcpSrv.Close()
 
 	addr := *advertise
 	if addr == "" {
-		host, port, splitErr := net.SplitHostPort(srv.Addr().String())
+		host, port, splitErr := net.SplitHostPort(quicSrv.Addr().String())
 		if splitErr != nil || host == "0.0.0.0" || host == "::" {
-			fmt.Fprintf(stderr, "raa: listening on %s is not reachable by peers; pass --advertise <host:port>\n", srv.Addr())
+			fmt.Fprintf(stderr, "raa: listening on %s is not reachable by peers; pass --advertise <host:port>\n", quicSrv.Addr())
 			return 2
 		}
 		addr = net.JoinHostPort(host, port)
@@ -400,13 +433,38 @@ func cmdInvite(layout paths.Layout, args []string, stdout, stderr io.Writer) int
 	if *yes {
 		confirm = func(string) (bool, error) { return true, nil }
 	}
-	res, err := pairing.Accept(ctx, pairing.Config{
-		ID:      n.ID,
-		Store:   n.Store,
-		Confirm: confirm,
-	}, srv, inv)
-	if err != nil {
-		fmt.Fprintf(stderr, "raa: %v\n", err)
+	// Accept on both transports: the joiner picks whichever its network
+	// allows, and the first successful pairing wins.
+	type outcome struct {
+		res pairing.Result
+		err error
+	}
+	raceCtx, cancelRace := context.WithCancel(ctx)
+	defer cancelRace()
+	results := make(chan outcome, 2)
+	cfg := pairing.Config{ID: n.ID, Store: n.Store, Confirm: confirm}
+	go func() {
+		r, e := pairing.Accept(raceCtx, cfg, quicSrv, inv)
+		results <- outcome{r, e}
+	}()
+	go func() {
+		r, e := pairing.Accept(raceCtx, cfg, tcpSrv, inv)
+		results <- outcome{r, e}
+	}()
+
+	var res pairing.Result
+	var acceptErr error
+	for i := 0; i < 2; i++ {
+		out := <-results
+		if out.err == nil {
+			res, acceptErr = out.res, nil
+			cancelRace()
+			break
+		}
+		acceptErr = out.err
+	}
+	if acceptErr != nil && res.Peer.NodeID == "" {
+		fmt.Fprintf(stderr, "raa: %v\n", acceptErr)
 		return 1
 	}
 	fmt.Fprintf(stdout, "\npaired with %s (%s)\n", res.Peer.NodeID, res.Peer.Relation)
@@ -418,6 +476,7 @@ func cmdPair(layout paths.Layout, args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	code := fs.String("code", "", "invite code (omit to read it from stdin)")
 	yes := fs.Bool("yes", false, "accept without prompting (for scripting)")
+	mode := fs.String("transport", "auto", "quic, tcp or auto")
 	timeout := fs.Duration("timeout", 10*time.Minute, "overall timeout")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -449,7 +508,9 @@ func cmdPair(layout paths.Layout, args []string, stdout, stderr io.Writer) int {
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
 
-	res, err := pairing.Join(ctx, pairing.Config{ID: n.ID, Store: n.Store, Confirm: confirm}, text)
+	res, err := pairing.Join(ctx, pairing.Config{
+		ID: n.ID, Store: n.Store, Confirm: confirm, Transport: transport.Mode(*mode),
+	}, text)
 	if err != nil {
 		fmt.Fprintf(stderr, "raa: %v\n", err)
 		return 1
@@ -465,6 +526,7 @@ func cmdCall(layout paths.Layout, args []string, stdout, stderr io.Writer) int {
 	id := fs.String("resource", "", "resource id")
 	op := fs.String("op", "list", "operation")
 	payload := fs.String("args", "", "JSON arguments")
+	mode := fs.String("transport", "auto", "quic, tcp or auto")
 	timeout := fs.Duration("timeout", 30*time.Second, "overall timeout")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -484,23 +546,28 @@ func cmdCall(layout paths.Layout, args []string, stdout, stderr io.Writer) int {
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
 
-	conn, err := transport.DialWithRetry(ctx, *addr, n.ID, 3)
+	transportMode := transport.Mode(*mode)
+
+	// Membership converges lazily: sync before asking for anything, so a peer
+	// that has never seen this node still recognises it by the time the
+	// request arrives. It gets its own link because a TCP link carries a
+	// single stream and the resource request needs one too.
+	if syncLink, err := transport.DialMode(ctx, *addr, n.ID, transportMode); err == nil {
+		if err := peersync.Exchange(ctx, syncLink, n.Store, n.ClusterID, n.ID.ID); err != nil &&
+			!errors.Is(err, peersync.ErrDifferentCluster) {
+			fmt.Fprintf(stderr, "raa: note: cluster sync failed: %v\n", err)
+		}
+		syncLink.Close()
+	}
+
+	conn, err := transport.DialWithRetryMode(ctx, *addr, n.ID, transportMode, 3)
 	if err != nil {
 		fmt.Fprintf(stderr, "raa: %v\n", err)
 		return 1
 	}
 	defer conn.Close()
 
-	// Membership converges lazily: sync before asking for anything, so a
-	// peer that has never seen this node still recognises it by the time the
-	// request arrives. A failure here is not fatal -- friends are not cluster
-	// members, and the peer may already know us.
-	if err := peersync.Exchange(ctx, conn, n.Store, n.ClusterID, n.ID.ID); err != nil &&
-		!errors.Is(err, peersync.ErrDifferentCluster) {
-		fmt.Fprintf(stderr, "raa: note: cluster sync failed: %v\n", err)
-	}
-
-	stream, err := conn.QUIC().OpenStreamSync(ctx)
+	stream, err := conn.OpenStream(ctx)
 	if err != nil {
 		fmt.Fprintf(stderr, "raa: %v\n", err)
 		return 1
@@ -606,6 +673,7 @@ func cmdSync(layout paths.Layout, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("sync", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	addr := fs.String("addr", "", "peer address, host:port")
+	mode := fs.String("transport", "auto", "quic, tcp or auto")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -624,7 +692,7 @@ func cmdSync(layout paths.Layout, args []string, stdout, stderr io.Writer) int {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	conn, err := transport.DialWithRetry(ctx, *addr, n.ID, 3)
+	conn, err := transport.DialWithRetryMode(ctx, *addr, n.ID, transport.Mode(*mode), 3)
 	if err != nil {
 		fmt.Fprintf(stderr, "raa: %v\n", err)
 		return 1
@@ -761,6 +829,7 @@ func cmdDial(layout paths.Layout, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("dial", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	addr := fs.String("addr", "", "peer address, host:port")
+	mode := fs.String("transport", "auto", "quic, tcp or auto")
 	timeout := fs.Duration("timeout", 10*time.Second, "handshake timeout")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -780,13 +849,13 @@ func cmdDial(layout paths.Layout, args []string, stdout, stderr io.Writer) int {
 	}
 	defer n.Close()
 
-	conn, err := transport.Dial(ctx, *addr, n.ID)
+	conn, err := transport.DialMode(ctx, *addr, n.ID, transport.Mode(*mode))
 	if err != nil {
 		fmt.Fprintf(stderr, "raa: %v\n", err)
 		return 1
 	}
 	defer conn.Close()
 
-	fmt.Fprintf(stdout, "connected to %s at %s\n", conn.Peer.NodeID, conn.RemoteAddr())
+	fmt.Fprintf(stdout, "connected to %s at %s (%s)\n", conn.PeerInfo().NodeID, conn.RemoteAddr(), conn.Mode())
 	return 0
 }

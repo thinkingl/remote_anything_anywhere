@@ -2,14 +2,12 @@ package transport
 
 import (
 	"bytes"
-	"context"
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"errors"
 	"fmt"
 	"time"
-
-	"github.com/quic-go/quic-go"
 
 	"github.com/thinkingl/remote_anything_anywhere/internal/identity"
 	raav1 "github.com/thinkingl/remote_anything_anywhere/internal/proto/raav1"
@@ -29,24 +27,19 @@ const (
 // error on purpose: a peer probing for the exact reason learns nothing.
 var ErrHandshake = errors.New("transport: handshake rejected")
 
-func serverHandshake(ctx context.Context, qc *quic.Conn, id *identity.Identity) (Peer, error) {
-	pub, err := peerKey(qc.ConnectionState().TLS)
-	if err != nil {
-		return Peer{}, err
-	}
-
-	stream, err := qc.AcceptStream(ctx)
-	if err != nil {
-		return Peer{}, fmt.Errorf("transport: accept control stream: %w", err)
-	}
-	defer stream.Close()
+// serverHandshake runs the identity exchange on an already-secured stream.
+//
+// The transport has proven possession of peerPub; this binds that key to the
+// node_id the peer claims, which TLS alone cannot do.
+func serverHandshake(stream Stream, peerPub ed25519.PublicKey, id *identity.Identity) (Peer, error) {
 	_ = stream.SetDeadline(time.Now().Add(handshakeTimeout))
+	defer stream.SetDeadline(time.Time{})
 
 	var hello raav1.Hello
 	if err := wire.ReadFrame(stream, &hello); err != nil {
 		return Peer{}, fmt.Errorf("transport: read hello: %w", err)
 	}
-	peer, err := validateHello(&hello, pub)
+	peer, err := validateHello(&hello, peerPub)
 	if err != nil {
 		return Peer{}, err
 	}
@@ -68,18 +61,10 @@ func serverHandshake(ctx context.Context, qc *quic.Conn, id *identity.Identity) 
 	return peer, nil
 }
 
-func clientHandshake(ctx context.Context, qc *quic.Conn, id *identity.Identity) (Peer, error) {
-	pub, err := peerKey(qc.ConnectionState().TLS)
-	if err != nil {
-		return Peer{}, err
-	}
-
-	stream, err := qc.OpenStreamSync(ctx)
-	if err != nil {
-		return Peer{}, fmt.Errorf("transport: open control stream: %w", err)
-	}
-	defer stream.Close()
+// clientHandshake is the other half of serverHandshake.
+func clientHandshake(stream Stream, peerPub ed25519.PublicKey, id *identity.Identity) (Peer, error) {
 	_ = stream.SetDeadline(time.Now().Add(handshakeTimeout))
+	defer stream.SetDeadline(time.Time{})
 
 	clientNonce := make([]byte, nonceSize)
 	if _, err := rand.Read(clientNonce); err != nil {
@@ -99,11 +84,7 @@ func clientHandshake(ctx context.Context, qc *quic.Conn, id *identity.Identity) 
 	if err := wire.ReadFrame(stream, &ack); err != nil {
 		return Peer{}, fmt.Errorf("transport: read ack: %w", err)
 	}
-	peer, err := validateAck(&ack, pub, clientNonce)
-	if err != nil {
-		return Peer{}, err
-	}
-	return peer, nil
+	return validateAck(&ack, peerPub, clientNonce)
 }
 
 func validateHello(hello *raav1.Hello, certPub []byte) (Peer, error) {

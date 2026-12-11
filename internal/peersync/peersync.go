@@ -28,8 +28,8 @@ var ErrDifferentCluster = errors.New("peersync: peer belongs to another cluster"
 //
 // It must complete before any resource request is sent on the same connection,
 // or the peer may still consider this node a stranger when the request lands.
-func Exchange(ctx context.Context, conn *transport.Conn, st *store.Store, clusterID string, self identity.NodeID) error {
-	stream, err := conn.QUIC().OpenStreamSync(ctx)
+func Exchange(ctx context.Context, conn transport.Link, st *store.Store, clusterID string, self identity.NodeID) error {
+	stream, err := conn.OpenStream(ctx)
 	if err != nil {
 		return fmt.Errorf("peersync: open stream: %w", err)
 	}
