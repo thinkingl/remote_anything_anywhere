@@ -79,6 +79,28 @@ func NewGenesis(id *identity.Identity) (ClusterEvent, error) {
 	return e, nil
 }
 
+// NewAddEvent builds and signs an event adding subject to clusterID.
+func NewAddEvent(by *identity.Identity, clusterID string, seq int64, subjectID string, subjectKey ed25519.PublicKey) (ClusterEvent, error) {
+	if clusterID == "" {
+		return ClusterEvent{}, fmt.Errorf("store: add event needs a cluster id")
+	}
+	if got := identity.DeriveNodeID(subjectKey); got != identity.NodeID(subjectID) {
+		return ClusterEvent{}, fmt.Errorf("store: subject id does not match its key")
+	}
+	e := ClusterEvent{
+		ClusterID:  clusterID,
+		Seq:        seq,
+		Type:       EventAdd,
+		SubjectID:  subjectID,
+		SubjectKey: subjectKey,
+		ByID:       by.ID.Raw(),
+		ByKey:      by.Public,
+		TS:         Now(),
+	}
+	e.Sig = by.Sign(EventPayload(e))
+	return e, nil
+}
+
 // VerifyClusterEvent checks that the signature matches the signing key and that
 // the subject and signer identifiers derive from the keys they claim.
 func VerifyClusterEvent(e ClusterEvent) error {

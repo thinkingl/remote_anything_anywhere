@@ -6,9 +6,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/thinkingl/remote_anything_anywhere/internal/cluster"
 	"github.com/thinkingl/remote_anything_anywhere/internal/identity"
 	"github.com/thinkingl/remote_anything_anywhere/internal/node"
 	"github.com/thinkingl/remote_anything_anywhere/internal/paths"
+	"github.com/thinkingl/remote_anything_anywhere/internal/store"
 	"github.com/thinkingl/remote_anything_anywhere/internal/transport"
 )
 
@@ -22,6 +24,10 @@ type harness struct {
 }
 
 func newHarness(t *testing.T) *harness {
+	return newHarnessKind(t, KindFriend)
+}
+
+func newHarnessKind(t *testing.T, kind Kind) *harness {
 	t.Helper()
 
 	open := func() *node.Node {
@@ -49,7 +55,11 @@ func newHarness(t *testing.T) *harness {
 	}
 	t.Cleanup(func() { srv.Close() })
 
-	inv, err := NewInvite(inviter.ID, []string{srv.Addr().String()}, KindFriend, "", 30*time.Minute, time.Now())
+	clusterID := ""
+	if kind == KindCluster {
+		clusterID = inviter.ClusterID
+	}
+	inv, err := NewInvite(inviter.ID, []string{srv.Addr().String()}, kind, clusterID, 30*time.Minute, time.Now())
 	if err != nil {
 		t.Fatalf("NewInvite: %v", err)
 	}
@@ -254,5 +264,65 @@ func TestSASDependsOnNonce(t *testing.T) {
 
 	if SAS(n1, a.ID, a.Public, b.ID, b.Public) == SAS(n2, a.ID, a.Public, b.ID, b.Public) {
 		t.Fatal("SAS does not depend on the nonce")
+	}
+}
+
+func TestClusterPairingAdoptsTheInviterCluster(t *testing.T) {
+	h := newHarnessKind(t, KindCluster)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := Accept(ctx, Config{
+			ID:    h.inviter.ID,
+			Store: h.inviter.Store,
+			Confirm: func(string) (bool, error) {
+				return true, nil
+			},
+		}, h.srv, h.invite)
+		done <- err
+	}()
+
+	if _, err := Join(ctx, Config{
+		ID:    h.joiner.ID,
+		Store: h.joiner.Store,
+		Confirm: func(string) (bool, error) {
+			return true, nil
+		},
+	}, h.code); err != nil {
+		t.Fatalf("Join: %v", err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("Accept: %v", err)
+	}
+
+	stored, ok, err := h.joiner.Store.GetState(store.StateClusterID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ok || stored != h.inviter.ClusterID {
+		t.Fatalf("joiner cluster = %q (present=%v), want %q", stored, ok, h.inviter.ClusterID)
+	}
+
+	events, err := h.joiner.Store.ListClusterEvents(h.inviter.ClusterID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 2 {
+		t.Fatalf("joiner has %d events, want genesis + add", len(events))
+	}
+	// The joiner must be able to verify the log it adopted.
+	if _, err := cluster.Verify(events); err != nil {
+		t.Fatalf("adopted log does not verify: %v", err)
+	}
+
+	peer, err := h.joiner.Store.GetPeer(h.inviter.ID.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if peer.Relation != store.RelationCluster {
+		t.Fatalf("relation = %q, want cluster", peer.Relation)
 	}
 }

@@ -722,6 +722,162 @@ func (x *ResourceFrame) GetError() string {
 	return ""
 }
 
+// ClusterEvent is one signed membership statement, mirrored from the local
+// store. Membership is a log, not a shared secret, so removing a node appends
+// an event instead of rotating a key.
+type ClusterEvent struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ClusterId     string                 `protobuf:"bytes,1,opt,name=cluster_id,json=clusterId,proto3" json:"cluster_id,omitempty"`
+	Seq           int64                  `protobuf:"varint,2,opt,name=seq,proto3" json:"seq,omitempty"`
+	Type          string                 `protobuf:"bytes,3,opt,name=type,proto3" json:"type,omitempty"`
+	SubjectId     string                 `protobuf:"bytes,4,opt,name=subject_id,json=subjectId,proto3" json:"subject_id,omitempty"`
+	SubjectKey    []byte                 `protobuf:"bytes,5,opt,name=subject_key,json=subjectKey,proto3" json:"subject_key,omitempty"`
+	ById          string                 `protobuf:"bytes,6,opt,name=by_id,json=byId,proto3" json:"by_id,omitempty"`
+	ByKey         []byte                 `protobuf:"bytes,7,opt,name=by_key,json=byKey,proto3" json:"by_key,omitempty"`
+	Sig           []byte                 `protobuf:"bytes,8,opt,name=sig,proto3" json:"sig,omitempty"`
+	Ts            int64                  `protobuf:"varint,9,opt,name=ts,proto3" json:"ts,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ClusterEvent) Reset() {
+	*x = ClusterEvent{}
+	mi := &file_raa_v1_control_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ClusterEvent) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ClusterEvent) ProtoMessage() {}
+
+func (x *ClusterEvent) ProtoReflect() protoreflect.Message {
+	mi := &file_raa_v1_control_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ClusterEvent.ProtoReflect.Descriptor instead.
+func (*ClusterEvent) Descriptor() ([]byte, []int) {
+	return file_raa_v1_control_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *ClusterEvent) GetClusterId() string {
+	if x != nil {
+		return x.ClusterId
+	}
+	return ""
+}
+
+func (x *ClusterEvent) GetSeq() int64 {
+	if x != nil {
+		return x.Seq
+	}
+	return 0
+}
+
+func (x *ClusterEvent) GetType() string {
+	if x != nil {
+		return x.Type
+	}
+	return ""
+}
+
+func (x *ClusterEvent) GetSubjectId() string {
+	if x != nil {
+		return x.SubjectId
+	}
+	return ""
+}
+
+func (x *ClusterEvent) GetSubjectKey() []byte {
+	if x != nil {
+		return x.SubjectKey
+	}
+	return nil
+}
+
+func (x *ClusterEvent) GetById() string {
+	if x != nil {
+		return x.ById
+	}
+	return ""
+}
+
+func (x *ClusterEvent) GetByKey() []byte {
+	if x != nil {
+		return x.ByKey
+	}
+	return nil
+}
+
+func (x *ClusterEvent) GetSig() []byte {
+	if x != nil {
+		return x.Sig
+	}
+	return nil
+}
+
+func (x *ClusterEvent) GetTs() int64 {
+	if x != nil {
+		return x.Ts
+	}
+	return 0
+}
+
+// ClusterSync ships the inviter's membership log to a joining node.
+type ClusterSync struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Events        []*ClusterEvent        `protobuf:"bytes,1,rep,name=events,proto3" json:"events,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ClusterSync) Reset() {
+	*x = ClusterSync{}
+	mi := &file_raa_v1_control_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ClusterSync) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ClusterSync) ProtoMessage() {}
+
+func (x *ClusterSync) ProtoReflect() protoreflect.Message {
+	mi := &file_raa_v1_control_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ClusterSync.ProtoReflect.Descriptor instead.
+func (*ClusterSync) Descriptor() ([]byte, []int) {
+	return file_raa_v1_control_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *ClusterSync) GetEvents() []*ClusterEvent {
+	if x != nil {
+		return x.Events
+	}
+	return nil
+}
+
 var File_raa_v1_control_proto protoreflect.FileDescriptor
 
 const file_raa_v1_control_proto_rawDesc = "" +
@@ -780,7 +936,22 @@ const file_raa_v1_control_proto_rawDesc = "" +
 	"\rResourceFrame\x12\x10\n" +
 	"\x03end\x18\x01 \x01(\bR\x03end\x12\x12\n" +
 	"\x04data\x18\x02 \x01(\fR\x04data\x12\x14\n" +
-	"\x05error\x18\x03 \x01(\tR\x05errorBDZBgithub.com/thinkingl/remote_anything_anywhere/internal/proto/raav1b\x06proto3"
+	"\x05error\x18\x03 \x01(\tR\x05error\"\xe1\x01\n" +
+	"\fClusterEvent\x12\x1d\n" +
+	"\n" +
+	"cluster_id\x18\x01 \x01(\tR\tclusterId\x12\x10\n" +
+	"\x03seq\x18\x02 \x01(\x03R\x03seq\x12\x12\n" +
+	"\x04type\x18\x03 \x01(\tR\x04type\x12\x1d\n" +
+	"\n" +
+	"subject_id\x18\x04 \x01(\tR\tsubjectId\x12\x1f\n" +
+	"\vsubject_key\x18\x05 \x01(\fR\n" +
+	"subjectKey\x12\x13\n" +
+	"\x05by_id\x18\x06 \x01(\tR\x04byId\x12\x15\n" +
+	"\x06by_key\x18\a \x01(\fR\x05byKey\x12\x10\n" +
+	"\x03sig\x18\b \x01(\fR\x03sig\x12\x0e\n" +
+	"\x02ts\x18\t \x01(\x03R\x02ts\";\n" +
+	"\vClusterSync\x12,\n" +
+	"\x06events\x18\x01 \x03(\v2\x14.raa.v1.ClusterEventR\x06eventsBDZBgithub.com/thinkingl/remote_anything_anywhere/internal/proto/raav1b\x06proto3"
 
 var (
 	file_raa_v1_control_proto_rawDescOnce sync.Once
@@ -794,7 +965,7 @@ func file_raa_v1_control_proto_rawDescGZIP() []byte {
 	return file_raa_v1_control_proto_rawDescData
 }
 
-var file_raa_v1_control_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
+var file_raa_v1_control_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
 var file_raa_v1_control_proto_goTypes = []any{
 	(*Hello)(nil),         // 0: raa.v1.Hello
 	(*HelloAck)(nil),      // 1: raa.v1.HelloAck
@@ -807,13 +978,16 @@ var file_raa_v1_control_proto_goTypes = []any{
 	(*ResourceOpen)(nil),  // 8: raa.v1.ResourceOpen
 	(*ResourceReply)(nil), // 9: raa.v1.ResourceReply
 	(*ResourceFrame)(nil), // 10: raa.v1.ResourceFrame
+	(*ClusterEvent)(nil),  // 11: raa.v1.ClusterEvent
+	(*ClusterSync)(nil),   // 12: raa.v1.ClusterSync
 }
 var file_raa_v1_control_proto_depIdxs = []int32{
-	0, // [0:0] is the sub-list for method output_type
-	0, // [0:0] is the sub-list for method input_type
-	0, // [0:0] is the sub-list for extension type_name
-	0, // [0:0] is the sub-list for extension extendee
-	0, // [0:0] is the sub-list for field type_name
+	11, // 0: raa.v1.ClusterSync.events:type_name -> raa.v1.ClusterEvent
+	1,  // [1:1] is the sub-list for method output_type
+	1,  // [1:1] is the sub-list for method input_type
+	1,  // [1:1] is the sub-list for extension type_name
+	1,  // [1:1] is the sub-list for extension extendee
+	0,  // [0:1] is the sub-list for field type_name
 }
 
 func init() { file_raa_v1_control_proto_init() }
@@ -827,7 +1001,7 @@ func file_raa_v1_control_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_raa_v1_control_proto_rawDesc), len(file_raa_v1_control_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   11,
+			NumMessages:   13,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

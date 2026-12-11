@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/thinkingl/remote_anything_anywhere/internal/cluster"
 	"github.com/thinkingl/remote_anything_anywhere/internal/identity"
 	"github.com/thinkingl/remote_anything_anywhere/internal/lockfile"
 	"github.com/thinkingl/remote_anything_anywhere/internal/paths"
@@ -57,11 +58,27 @@ func Open(layout paths.Layout, opts Options) (*Node, error) {
 	}
 
 	n := &Node{
-		ID:        id,
-		ClusterID: identity.DeriveClusterID(id.Public),
-		Layout:    layout,
-		Store:     db,
-		lock:      lock,
+		ID:     id,
+		Layout: layout,
+		Store:  db,
+		lock:   lock,
+	}
+
+	// A node may have joined another node's cluster, in which case its own
+	// key no longer names the cluster it belongs to.
+	if stored, ok, err := db.GetState(store.StateClusterID); err != nil {
+		db.Close()
+		lock.Close()
+		return nil, err
+	} else if ok {
+		n.ClusterID = stored
+	} else {
+		n.ClusterID = identity.DeriveClusterID(id.Public)
+		if err := db.SetState(store.StateClusterID, n.ClusterID); err != nil {
+			db.Close()
+			lock.Close()
+			return nil, err
+		}
 	}
 
 	if err := n.ensureGenesis(); err != nil {
@@ -110,6 +127,28 @@ func (n *Node) ensureGenesis() error {
 		Result: "ok",
 	})
 	return err
+}
+
+// AdoptCluster switches this node into another cluster after verifying its log.
+//
+// The local key stays the same; only the cluster it belongs to changes, which
+// is why the id is persisted rather than derived.
+func (n *Node) AdoptCluster(clusterID string, events []store.ClusterEvent) error {
+	members, err := cluster.Verify(events)
+	if err != nil {
+		return err
+	}
+	if !members.IsMember(n.ID.ID.Raw()) {
+		return fmt.Errorf("cluster: this node is not a member of the supplied log")
+	}
+	if err := n.Store.InsertClusterEvents(events); err != nil {
+		return err
+	}
+	if err := n.Store.SetState(store.StateClusterID, clusterID); err != nil {
+		return err
+	}
+	n.ClusterID = clusterID
+	return nil
 }
 
 // Audit records one event, ignoring the returned entry. Auditing a successful

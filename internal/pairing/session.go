@@ -3,10 +3,13 @@ package pairing
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/hmac"
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/thinkingl/remote_anything_anywhere/internal/cluster"
 
 	"github.com/thinkingl/remote_anything_anywhere/internal/identity"
 	raav1 "github.com/thinkingl/remote_anything_anywhere/internal/proto/raav1"
@@ -129,6 +132,16 @@ func Accept(ctx context.Context, cfg Config, srv *transport.Server, inv *Invite)
 		_ = sendResult(stream, false, "storage error")
 		return Result{}, err
 	}
+
+	if inv.Kind == KindCluster {
+		if err := admitToCluster(cfg, inv.ClusterID, joiner); err != nil {
+			_ = sendResult(stream, false, "cluster update failed")
+			return Result{}, err
+		}
+		if err := sendClusterLog(cfg, stream, inv.ClusterID); err != nil {
+			return Result{}, err
+		}
+	}
 	if err := sendResult(stream, true, ""); err != nil {
 		return Result{}, fmt.Errorf("pairing: write result: %w", err)
 	}
@@ -198,6 +211,12 @@ func Join(ctx context.Context, cfg Config, inviteText string) (Result, error) {
 		return Result{}, fmt.Errorf("pairing: write confirmation: %w", err)
 	}
 
+	if inv.Kind == KindCluster {
+		if err := receiveClusterLog(cfg, stream); err != nil {
+			return Result{}, err
+		}
+	}
+
 	var result raav1.PairResult
 	readErr := wire.ReadFrame(stream, &result)
 	// Acknowledge before returning, so the inviter's final frame is not lost
@@ -221,6 +240,100 @@ func Join(ctx context.Context, cfg Config, inviteText string) (Result, error) {
 		return Result{}, err
 	}
 	return Result{Peer: peer, SAS: sas}, nil
+}
+
+// admitToCluster appends the add event that makes joiner a member.
+func admitToCluster(cfg Config, clusterID string, joiner transport.Peer) error {
+	seq, err := cfg.Store.NextSeq(clusterID)
+	if err != nil {
+		return err
+	}
+	ev, err := store.NewAddEvent(cfg.ID, clusterID, seq, joiner.NodeID.Raw(), joiner.PublicKey)
+	if err != nil {
+		return err
+	}
+	if err := cfg.Store.AppendClusterEvent(ev); err != nil {
+		return err
+	}
+	_, err = cfg.Store.AppendAudit(store.AuditEntry{
+		Actor:  cfg.ID.ID.Raw(),
+		Target: joiner.NodeID.Raw(),
+		Action: "cluster.member.add",
+		Result: "ok",
+		Detail: fmt.Sprintf(`{"cluster":%q,"seq":%d}`, clusterID, seq),
+	})
+	return err
+}
+
+// sendClusterLog ships the full membership log so the joiner can verify it
+// independently rather than trusting our summary.
+func sendClusterLog(cfg Config, w interface{ Write([]byte) (int, error) }, clusterID string) error {
+	events, err := cfg.Store.ListClusterEvents(clusterID)
+	if err != nil {
+		return err
+	}
+	sync := &raav1.ClusterSync{}
+	for _, e := range events {
+		sync.Events = append(sync.Events, toProtoEvent(e))
+	}
+	if err := wire.WriteFrame(w, sync); err != nil {
+		return fmt.Errorf("pairing: send cluster log: %w", err)
+	}
+	return nil
+}
+
+// receiveClusterLog verifies and adopts the inviter's cluster.
+func receiveClusterLog(cfg Config, r interface{ Read([]byte) (int, error) }) error {
+	var sync raav1.ClusterSync
+	if err := wire.ReadFrame(r, &sync); err != nil {
+		return fmt.Errorf("pairing: read cluster log: %w", err)
+	}
+	events := make([]store.ClusterEvent, 0, len(sync.GetEvents()))
+	for _, e := range sync.GetEvents() {
+		events = append(events, fromProtoEvent(e))
+	}
+	members, err := cluster.Verify(events)
+	if err != nil {
+		return fmt.Errorf("pairing: %w", err)
+	}
+	if !members.IsMember(cfg.ID.ID.Raw()) {
+		return fmt.Errorf("pairing: the cluster log does not include this node")
+	}
+	if err := cfg.Store.InsertClusterEvents(events); err != nil {
+		return err
+	}
+	if err := cfg.Store.SetState(store.StateClusterID, events[0].ClusterID); err != nil {
+		return err
+	}
+	return nil
+}
+
+func toProtoEvent(e store.ClusterEvent) *raav1.ClusterEvent {
+	return &raav1.ClusterEvent{
+		ClusterId:  e.ClusterID,
+		Seq:        e.Seq,
+		Type:       string(e.Type),
+		SubjectId:  e.SubjectID,
+		SubjectKey: e.SubjectKey,
+		ById:       e.ByID,
+		ByKey:      e.ByKey,
+		Sig:        e.Sig,
+		Ts:         e.TS,
+	}
+}
+
+func fromProtoEvent(e *raav1.ClusterEvent) store.ClusterEvent {
+	return store.ClusterEvent{
+		ClusterID:  e.GetClusterId(),
+		Seq:        e.GetSeq(),
+		Type:       store.EventType(e.GetType()),
+		SubjectID:  e.GetSubjectId(),
+		SubjectKey: ed25519.PublicKey(e.GetSubjectKey()),
+		ByID:       e.GetById(),
+		ByKey:      ed25519.PublicKey(e.GetByKey()),
+		Sig:        e.GetSig(),
+		TS:         e.GetTs(),
+	}
 }
 
 func checkConfig(cfg Config) error {

@@ -106,4 +106,14 @@ CREATE TABLE usage (
 	PRIMARY KEY (peer_id, resource_id, day)
 );
 `,
+
+	// v2: a place for node-wide facts that are not per-peer, such as which
+	// cluster this node currently belongs to (a node can join another's
+	// cluster, so its id is no longer always derived from its own key).
+	`
+CREATE TABLE node_state (
+	key   TEXT PRIMARY KEY,
+	value TEXT NOT NULL
+);
+`,
 }

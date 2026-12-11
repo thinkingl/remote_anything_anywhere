@@ -111,6 +111,34 @@ func Dial(ctx context.Context, addr string, id *identity.Identity) (*Conn, error
 	return &Conn{q: qc, Peer: peer, id: id}, nil
 }
 
+// DialWithRetry dials with a small number of attempts.
+//
+// Retrying is safe because the handshake is idempotent: a half-open connection
+// from a previous attempt is simply abandoned. It is not a reconnect layer --
+// established sessions are not resumed -- but it removes the most common
+// transient failure, a peer that is still starting.
+func DialWithRetry(ctx context.Context, addr string, id *identity.Identity, attempts int) (*Conn, error) {
+	if attempts < 1 {
+		attempts = 1
+	}
+	var lastErr error
+	for i := 0; i < attempts; i++ {
+		conn, err := Dial(ctx, addr, id)
+		if err == nil {
+			return conn, nil
+		}
+		lastErr = err
+		if ctx.Err() != nil {
+			break
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(time.Duration(150*(i+1)) * time.Millisecond):
+		}
+	}
+	return nil, lastErr
+}
+
 func defaultQUICConfig() *quic.Config {
 	return &quic.Config{
 		HandshakeIdleTimeout: handshakeTimeout,

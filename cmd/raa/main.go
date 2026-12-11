@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/thinkingl/remote_anything_anywhere/internal/agent"
+	"github.com/thinkingl/remote_anything_anywhere/internal/config"
 	"github.com/thinkingl/remote_anything_anywhere/internal/console"
 	"github.com/thinkingl/remote_anything_anywhere/internal/identity"
 	"github.com/thinkingl/remote_anything_anywhere/internal/node"
@@ -56,6 +57,7 @@ Commands:
 Global flags:
   --data-dir <path>   data root (overrides RAA_DATA_DIR and the XDG default)
   --instance <name>   named instance (default: "default")
+  --config <path>     TOML config (default: $XDG_CONFIG_HOME/raa/<instance>.toml)
 `
 
 func run(args []string, stdout, stderr io.Writer) int {
@@ -64,9 +66,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 	global.Usage = func() { fmt.Fprint(stderr, usage) }
 
 	var (
-		dataDir  = global.String("data-dir", "", "data root")
-		instance = global.String("instance", paths.DefaultInstance, "instance name")
+		dataDir    = global.String("data-dir", "", "data root")
+		instance   = global.String("instance", paths.DefaultInstance, "instance name")
+		configPath = global.String("config", "", "TOML config file")
 	)
+	explicit := map[string]bool{}
+	global.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
 	if err := global.Parse(args); err != nil {
 		return 2
 	}
@@ -88,13 +93,32 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
+	cfgFile := *configPath
+	if cfgFile == "" {
+		cfgFile = layout.ConfigFile
+	}
+	cfg, err := config.Load(cfgFile, *configPath != "")
+	if err != nil {
+		fmt.Fprintf(stderr, "raa: %v\n", err)
+		return 1
+	}
+	// The flag wins, then the environment, then the file. paths.Resolve already
+	// handled the first two, so only the file needs a second pass.
+	if !explicit["data-dir"] && os.Getenv(paths.EnvDataDir) == "" && cfg.DataDir != "" {
+		layout, err = paths.Resolve(paths.Options{DataDir: cfg.DataDir, Instance: *instance})
+		if err != nil {
+			fmt.Fprintf(stderr, "raa: %v\n", err)
+			return 1
+		}
+	}
+
 	switch cmd {
 	case "init":
 		return cmdInit(layout, stdout, stderr)
 	case "info":
 		return cmdInfo(layout, stdout, stderr)
 	case "serve":
-		return cmdServe(layout, cmdArgs, stdout, stderr)
+		return cmdServe(layout, cfg, cmdArgs, stdout, stderr)
 	case "dial":
 		return cmdDial(layout, cmdArgs, stdout, stderr)
 	case "invite":
@@ -135,24 +159,58 @@ func cmdInfo(layout paths.Layout, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "hint: run `raa init` first\n")
 		return 1
 	}
+	clusterID := identity.DeriveClusterID(id.Public)
+	if db, err := store.Open(layout.DBFile); err == nil {
+		if stored, ok, err := db.GetState(store.StateClusterID); err == nil && ok {
+			clusterID = stored
+		}
+		db.Close()
+	}
+
 	fmt.Fprintf(stdout, "instance:   %s\n", layout.Instance)
 	fmt.Fprintf(stdout, "node_id:    %s\n", id.ID)
+	fmt.Fprintf(stdout, "cluster_id: %s\n", clusterID)
 	fmt.Fprintf(stdout, "public key: %x\n", id.Public)
 	fmt.Fprintf(stdout, "data root:  %s\n", layout.DataRoot)
 	return 0
 }
 
-func cmdServe(layout paths.Layout, args []string, stdout, stderr io.Writer) int {
+func cmdServe(layout paths.Layout, cfg *config.Config, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	listen := fs.String("listen", "0.0.0.0:7420", "QUIC listen address")
+	listen := fs.String("listen", "", "QUIC listen address (default 0.0.0.0:7420)")
 	share := fs.String("share", "", "directory to expose as the fs.list resource")
 	shareID := fs.String("share-id", "files", "resource id for --share")
 	shareTitle := fs.String("share-title", "Shared directory", "human title for --share")
 	shareVis := fs.String("share-visibility", "granted", "who may see the resource: peers, granted or hidden")
-	consoleAddr := fs.String("console", "127.0.0.1:7421", "local console address (loopback only)")
+	consoleAddr := fs.String("console", "", "local console address (default 127.0.0.1:7421)")
 	if err := fs.Parse(args); err != nil {
 		return 2
+	}
+
+	if *listen == "" {
+		*listen = cfg.Listen
+	}
+	if *listen == "" {
+		*listen = "0.0.0.0:7420"
+	}
+	if *consoleAddr == "" {
+		*consoleAddr = cfg.Console
+	}
+	if *consoleAddr == "" {
+		*consoleAddr = "127.0.0.1:7421"
+	}
+
+	// A directory named on the command line wins over the file, so a one-off
+	// run does not require editing configuration.
+	shares := cfg.Shares
+	if *share != "" {
+		shares = []config.Share{{
+			ID:         *shareID,
+			Path:       *share,
+			Title:      *shareTitle,
+			Visibility: *shareVis,
+		}}
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -166,13 +224,30 @@ func cmdServe(layout paths.Layout, args []string, stdout, stderr io.Writer) int 
 	defer n.Close()
 
 	registry := resource.NewRegistry()
-	if *share != "" {
-		res, err := resource.NewFSList(*shareID, *shareTitle, *share, resource.Visibility(*shareVis))
+	for _, s := range shares {
+		vis := resource.Visibility(s.Visibility)
+		title := s.Title
+		if title == "" {
+			title = s.ID
+		}
+		lister, err := resource.NewFSList(s.ID, title, s.Path, vis)
 		if err != nil {
 			fmt.Fprintf(stderr, "raa: %v\n", err)
 			return 1
 		}
-		if err := registry.Register(res); err != nil {
+		if err := registry.Register(lister); err != nil {
+			fmt.Fprintf(stderr, "raa: %v\n", err)
+			return 1
+		}
+
+		// Reading is a separate resource id so a grant can allow listing
+		// without allowing downloads, or the reverse.
+		reader, err := resource.NewFSRead(s.ID+".read", title+" (read)", s.Path, vis)
+		if err != nil {
+			fmt.Fprintf(stderr, "raa: %v\n", err)
+			return 1
+		}
+		if err := registry.Register(reader); err != nil {
 			fmt.Fprintf(stderr, "raa: %v\n", err)
 			return 1
 		}
@@ -405,7 +480,7 @@ func cmdCall(layout paths.Layout, args []string, stdout, stderr io.Writer) int {
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
 
-	conn, err := transport.Dial(ctx, *addr, n.ID)
+	conn, err := transport.DialWithRetry(ctx, *addr, n.ID, 3)
 	if err != nil {
 		fmt.Fprintf(stderr, "raa: %v\n", err)
 		return 1

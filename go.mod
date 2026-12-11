@@ -3,6 +3,7 @@ module github.com/thinkingl/remote_anything_anywhere
 go 1.27
 
 require (
+	github.com/BurntSushi/toml v1.6.0
 	github.com/quic-go/quic-go v0.66.0
 	google.golang.org/protobuf v1.36.12
 	modernc.org/sqlite v1.64.0

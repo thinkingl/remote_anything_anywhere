@@ -102,3 +102,23 @@ message ResourceFrame {
   bytes data = 2;
   string error = 3;
 }
+
+// ClusterEvent is one signed membership statement, mirrored from the local
+// store. Membership is a log, not a shared secret, so removing a node appends
+// an event instead of rotating a key.
+message ClusterEvent {
+  string cluster_id = 1;
+  int64 seq = 2;
+  string type = 3;
+  string subject_id = 4;
+  bytes subject_key = 5;
+  string by_id = 6;
+  bytes by_key = 7;
+  bytes sig = 8;
+  int64 ts = 9;
+}
+
+// ClusterSync ships the inviter's membership log to a joining node.
+message ClusterSync {
+  repeated ClusterEvent events = 1;
+}
