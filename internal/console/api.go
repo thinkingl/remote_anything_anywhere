@@ -1,0 +1,281 @@
+package console
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/thinkingl/remote_anything_anywhere/internal/identity"
+	"github.com/thinkingl/remote_anything_anywhere/internal/node"
+	"github.com/thinkingl/remote_anything_anywhere/internal/resource"
+	"github.com/thinkingl/remote_anything_anywhere/internal/store"
+)
+
+// Config is everything the console needs to describe this node.
+type Config struct {
+	Node     *node.Node
+	Registry *resource.Registry
+	Version  string
+	Token    string
+
+	// Now is injected for tests; nil means time.Now.
+	Now func() time.Time
+}
+
+func (c Config) now() time.Time {
+	if c.Now != nil {
+		return c.Now()
+	}
+	return time.Now()
+}
+
+// Handler builds the API router.
+func Handler(cfg Config) http.Handler {
+	mux := http.NewServeMux()
+
+	mux.HandleFunc("GET /api/v1/health", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	})
+
+	mux.HandleFunc("GET /api/v1/self", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"node_id":    cfg.Node.ID.ID.Raw(),
+			"public_key": fmt.Sprintf("%x", cfg.Node.ID.Public),
+			"cluster_id": cfg.Node.ClusterID,
+			"instance":   cfg.Node.Layout.Instance,
+			"version":    cfg.Version,
+		})
+	})
+
+	mux.HandleFunc("GET /api/v1/peers", func(w http.ResponseWriter, r *http.Request) {
+		peers, err := cfg.Node.Store.ListPeers()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		type peerView struct {
+			NodeID    string `json:"node_id"`
+			Alias     string `json:"alias"`
+			Relation  string `json:"relation"`
+			ClusterID string `json:"cluster_id,omitempty"`
+			LastAddr  string `json:"last_addr,omitempty"`
+			CreatedAt int64  `json:"created_at"`
+		}
+		out := make([]peerView, 0, len(peers))
+		for _, p := range peers {
+			out = append(out, peerView{
+				NodeID:    p.NodeID.Raw(),
+				Alias:     p.Alias,
+				Relation:  string(p.Relation),
+				ClusterID: p.ClusterID,
+				LastAddr:  p.LastAddr,
+				CreatedAt: p.CreatedAt,
+			})
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"peers": out})
+	})
+
+	mux.HandleFunc("GET /api/v1/resources", func(w http.ResponseWriter, r *http.Request) {
+		manifests := cfg.Registry.Manifests()
+		type resourceView struct {
+			ID         string   `json:"id"`
+			Kind       string   `json:"kind"`
+			Title      string   `json:"title"`
+			Visibility string   `json:"visibility"`
+			Operations []string `json:"operations"`
+		}
+		out := make([]resourceView, 0, len(manifests))
+		for _, m := range manifests {
+			out = append(out, resourceView{
+				ID:         m.ID,
+				Kind:       m.Kind,
+				Title:      m.Title,
+				Visibility: string(m.Visibility),
+				Operations: m.Operations,
+			})
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"resources": out})
+	})
+
+	mux.HandleFunc("GET /api/v1/grants", func(w http.ResponseWriter, r *http.Request) {
+		grants, err := cfg.Node.Store.ListGrants()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		type grantView struct {
+			PeerID     string `json:"peer_id"`
+			ResourceID string `json:"resource_id"`
+			ExpiresAt  int64  `json:"expires_at"`
+			CreatedBy  string `json:"created_by"`
+		}
+		out := make([]grantView, 0, len(grants))
+		for _, g := range grants {
+			out = append(out, grantView{
+				PeerID:     g.PeerID.Raw(),
+				ResourceID: g.ResourceID,
+				ExpiresAt:  g.ExpiresAt,
+				CreatedBy:  g.CreatedBy,
+			})
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"grants": out})
+	})
+
+	mux.HandleFunc("POST /api/v1/grants", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			PeerID     string `json:"peer_id"`
+			ResourceID string `json:"resource_id"`
+			TTLSeconds int64  `json:"ttl_seconds"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, errors.New("malformed request body"))
+			return
+		}
+		if err := cfg.createGrant(req.PeerID, req.ResourceID, req.TTLSeconds); err != nil {
+			status := http.StatusBadRequest
+			if errors.Is(err, errInternal) {
+				status = http.StatusInternalServerError
+			}
+			writeError(w, status, err)
+			return
+		}
+		writeJSON(w, http.StatusCreated, map[string]string{"status": "granted"})
+	})
+
+	mux.HandleFunc("DELETE /api/v1/grants", func(w http.ResponseWriter, r *http.Request) {
+		peer := r.URL.Query().Get("peer_id")
+		res := r.URL.Query().Get("resource_id")
+		if peer == "" || res == "" {
+			writeError(w, http.StatusBadRequest, errors.New("peer_id and resource_id are required"))
+			return
+		}
+		id, err := identity.ParseNodeID(peer)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		if err := cfg.Node.Store.DeleteGrant(id, res); err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		_, _ = cfg.Node.Store.AppendAudit(store.AuditEntry{
+			Actor: cfg.Node.ID.ID.Raw(), Target: id.Raw(), Action: "grant.revoke", Result: "ok",
+		})
+		writeJSON(w, http.StatusOK, map[string]string{"status": "revoked"})
+	})
+
+	mux.HandleFunc("GET /api/v1/audit", func(w http.ResponseWriter, r *http.Request) {
+		limit := 100
+		if raw := r.URL.Query().Get("limit"); raw != "" {
+			n, err := strconv.Atoi(raw)
+			if err != nil || n <= 0 || n > 1000 {
+				writeError(w, http.StatusBadRequest, errors.New("limit must be between 1 and 1000"))
+				return
+			}
+			limit = n
+		}
+		entries, err := cfg.Node.Store.ListAudit(limit)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"entries": entries})
+	})
+
+	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprintf(w, placeholderPage, cfg.Node.ID.ID, cfg.Token)
+	})
+
+	return tokenMiddleware(cfg.Token, mux)
+}
+
+var errInternal = errors.New("console: internal")
+
+func (c Config) createGrant(peerRaw, resourceID string, ttlSeconds int64) error {
+	peerID, err := identity.ParseNodeID(peerRaw)
+	if err != nil {
+		return fmt.Errorf("invalid peer id")
+	}
+	if _, err := c.Node.Store.GetPeer(peerID); err != nil {
+		return fmt.Errorf("unknown peer")
+	}
+	if _, ok := c.Registry.Lookup(resourceID); !ok {
+		return fmt.Errorf("unknown resource")
+	}
+	var expires int64
+	if ttlSeconds > 0 {
+		expires = c.now().Add(time.Duration(ttlSeconds) * time.Second).UnixMicro()
+	}
+	if err := c.Node.Store.UpsertGrant(store.Grant{
+		PeerID:     peerID,
+		ResourceID: resourceID,
+		ExpiresAt:  expires,
+		CreatedBy:  c.Node.ID.ID.Raw(),
+	}); err != nil {
+		return fmt.Errorf("%w", errInternal)
+	}
+	_, _ = c.Node.Store.AppendAudit(store.AuditEntry{
+		Actor: c.Node.ID.ID.Raw(), Target: peerID.Raw(), Action: "grant.create", Result: "ok",
+		Detail: fmt.Sprintf(`{"resource":%q}`, resourceID),
+	})
+	return nil
+}
+
+// Server is a running console listener.
+type Server struct {
+	Config Config
+	http   *http.Server
+	ln     net.Listener
+}
+
+// Listen binds addr and validates that it is loopback.
+func Listen(cfg Config, addr string) (*Server, error) {
+	if err := RequireLoopback(addr); err != nil {
+		return nil, err
+	}
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, fmt.Errorf("console: listen: %w", err)
+	}
+	return &Server{
+		Config: cfg,
+		http:   &http.Server{Handler: Handler(cfg), ReadHeaderTimeout: 5 * time.Second},
+		ln:     ln,
+	}, nil
+}
+
+// Addr returns the bound address (useful when addr ended in :0).
+func (s *Server) Addr() net.Addr { return s.ln.Addr() }
+
+// Serve blocks until the server stops.
+func (s *Server) Serve() error {
+	err := s.http.Serve(s.ln)
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return err
+}
+
+// Close shuts the listener down.
+func (s *Server) Close() error { return s.http.Close() }
+
+const placeholderPage = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>raa — %[1]s</title>
+<meta name="raa-token" content="%[2]s">
+</head>
+<body style="font-family: system-ui, sans-serif; max-width: 40rem; margin: 4rem auto;">
+<h1>Remote Anything Anywhere</h1>
+<p>Node <code>%[1]s</code> is running.</p>
+<p>The management UI is not built yet; the JSON API is available under
+<code>/api/v1/</code>.</p>
+</body>
+</html>
+`

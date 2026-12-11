@@ -4,6 +4,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/thinkingl/remote_anything_anywhere/internal/agent"
+	"github.com/thinkingl/remote_anything_anywhere/internal/console"
 	"github.com/thinkingl/remote_anything_anywhere/internal/identity"
 	"github.com/thinkingl/remote_anything_anywhere/internal/node"
 	"github.com/thinkingl/remote_anything_anywhere/internal/pairing"
@@ -148,6 +150,7 @@ func cmdServe(layout paths.Layout, args []string, stdout, stderr io.Writer) int 
 	shareID := fs.String("share-id", "files", "resource id for --share")
 	shareTitle := fs.String("share-title", "Shared directory", "human title for --share")
 	shareVis := fs.String("share-visibility", "granted", "who may see the resource: peers, granted or hidden")
+	consoleAddr := fs.String("console", "127.0.0.1:7421", "local console address (loopback only)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -204,8 +207,35 @@ func cmdServe(layout paths.Layout, args []string, stdout, stderr io.Writer) int 
 		fmt.Fprintf(stderr, "rejected a connection: %v\n", err)
 	}
 
+	token, err := console.LoadOrCreateToken(layout.ConsoleTokenFile)
+	if err != nil {
+		fmt.Fprintf(stderr, "raa: %v\n", err)
+		return 1
+	}
+	consoleSrv, err := console.Listen(console.Config{
+		Node:     n,
+		Registry: registry,
+		Version:  version,
+		Token:    token,
+	}, *consoleAddr)
+	if err != nil {
+		fmt.Fprintf(stderr, "raa: %v\n", err)
+		return 1
+	}
+	defer consoleSrv.Close()
+	go func() {
+		if err := consoleSrv.Serve(); err != nil && ctx.Err() == nil {
+			fmt.Fprintf(stderr, "raa: console: %v\n", err)
+		}
+	}()
+
+	if err := writeEndpoint(layout, n, srv.Addr().String(), consoleSrv.Addr().String(), stdout, stderr); err != nil {
+		return 1
+	}
+
 	fmt.Fprintf(stdout, "node_id:  %s\n", n.ID.ID)
 	fmt.Fprintf(stdout, "listening on %s\n", srv.Addr())
+	fmt.Fprintf(stdout, "console:  http://%s\n", consoleSrv.Addr())
 
 	for {
 		conn, err := srv.Accept(ctx)
@@ -426,6 +456,42 @@ func cmdCall(layout paths.Layout, args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 	}
+}
+
+// endpointInfo is written next to the data so tools and tests can find the
+// addresses actually bound, instead of guessing ports.
+type endpointInfo struct {
+	Instance  string `json:"instance"`
+	Version   string `json:"version"`
+	NodeID    string `json:"node_id"`
+	ClusterID string `json:"cluster_id"`
+	QUIC      string `json:"quic"`
+	Console   string `json:"console"`
+	PID       int    `json:"pid"`
+	StartedAt string `json:"started_at"`
+}
+
+func writeEndpoint(layout paths.Layout, n *node.Node, quicAddr, consoleAddr string, stdout, stderr io.Writer) error {
+	info := endpointInfo{
+		Instance:  layout.Instance,
+		Version:   version,
+		NodeID:    n.ID.ID.Raw(),
+		ClusterID: n.ClusterID,
+		QUIC:      quicAddr,
+		Console:   consoleAddr,
+		PID:       os.Getpid(),
+		StartedAt: time.Now().UTC().Format(time.RFC3339),
+	}
+	buf, err := json.MarshalIndent(info, "", "  ")
+	if err != nil {
+		fmt.Fprintf(stderr, "raa: encode endpoint: %v\n", err)
+		return err
+	}
+	if err := os.WriteFile(layout.EndpointFile, append(buf, '\n'), 0o600); err != nil {
+		fmt.Fprintf(stderr, "raa: write endpoint: %v\n", err)
+		return err
+	}
+	return nil
 }
 
 // openStoreWithoutLock opens storage for a management command that may run
