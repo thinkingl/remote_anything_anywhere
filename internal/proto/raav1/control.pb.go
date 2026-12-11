@@ -234,6 +234,305 @@ func (x *Reject) GetReason() string {
 	return ""
 }
 
+// Invite is the out-of-band pairing token. Its nonce is a 256-bit secret: an
+// invite is a one-shot door key, not a business card, and anyone holding it can
+// attempt a pairing.
+type Invite struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Version       uint32                 `protobuf:"varint,1,opt,name=version,proto3" json:"version,omitempty"`
+	NodeId        string                 `protobuf:"bytes,2,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	PublicKey     []byte                 `protobuf:"bytes,3,opt,name=public_key,json=publicKey,proto3" json:"public_key,omitempty"`
+	Addresses     []string               `protobuf:"bytes,4,rep,name=addresses,proto3" json:"addresses,omitempty"`
+	Nonce         []byte                 `protobuf:"bytes,5,opt,name=nonce,proto3" json:"nonce,omitempty"`
+	ExpiresAt     int64                  `protobuf:"varint,6,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"` // unix seconds
+	ClusterId     string                 `protobuf:"bytes,7,opt,name=cluster_id,json=clusterId,proto3" json:"cluster_id,omitempty"`
+	Kind          string                 `protobuf:"bytes,8,opt,name=kind,proto3" json:"kind,omitempty"` // "friend" or "cluster"
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Invite) Reset() {
+	*x = Invite{}
+	mi := &file_raa_v1_control_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Invite) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Invite) ProtoMessage() {}
+
+func (x *Invite) ProtoReflect() protoreflect.Message {
+	mi := &file_raa_v1_control_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Invite.ProtoReflect.Descriptor instead.
+func (*Invite) Descriptor() ([]byte, []int) {
+	return file_raa_v1_control_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *Invite) GetVersion() uint32 {
+	if x != nil {
+		return x.Version
+	}
+	return 0
+}
+
+func (x *Invite) GetNodeId() string {
+	if x != nil {
+		return x.NodeId
+	}
+	return ""
+}
+
+func (x *Invite) GetPublicKey() []byte {
+	if x != nil {
+		return x.PublicKey
+	}
+	return nil
+}
+
+func (x *Invite) GetAddresses() []string {
+	if x != nil {
+		return x.Addresses
+	}
+	return nil
+}
+
+func (x *Invite) GetNonce() []byte {
+	if x != nil {
+		return x.Nonce
+	}
+	return nil
+}
+
+func (x *Invite) GetExpiresAt() int64 {
+	if x != nil {
+		return x.ExpiresAt
+	}
+	return 0
+}
+
+func (x *Invite) GetClusterId() string {
+	if x != nil {
+		return x.ClusterId
+	}
+	return ""
+}
+
+func (x *Invite) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+// PairRequest proves the joiner holds the invite.
+type PairRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Proof         []byte                 `protobuf:"bytes,1,opt,name=proof,proto3" json:"proof,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PairRequest) Reset() {
+	*x = PairRequest{}
+	mi := &file_raa_v1_control_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PairRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PairRequest) ProtoMessage() {}
+
+func (x *PairRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_raa_v1_control_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PairRequest.ProtoReflect.Descriptor instead.
+func (*PairRequest) Descriptor() ([]byte, []int) {
+	return file_raa_v1_control_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *PairRequest) GetProof() []byte {
+	if x != nil {
+		return x.Proof
+	}
+	return nil
+}
+
+// PairAccept proves the inviter holds it too, and states the relationship.
+type PairAccept struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Proof         []byte                 `protobuf:"bytes,1,opt,name=proof,proto3" json:"proof,omitempty"`
+	ClusterId     string                 `protobuf:"bytes,2,opt,name=cluster_id,json=clusterId,proto3" json:"cluster_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PairAccept) Reset() {
+	*x = PairAccept{}
+	mi := &file_raa_v1_control_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PairAccept) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PairAccept) ProtoMessage() {}
+
+func (x *PairAccept) ProtoReflect() protoreflect.Message {
+	mi := &file_raa_v1_control_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PairAccept.ProtoReflect.Descriptor instead.
+func (*PairAccept) Descriptor() ([]byte, []int) {
+	return file_raa_v1_control_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *PairAccept) GetProof() []byte {
+	if x != nil {
+		return x.Proof
+	}
+	return nil
+}
+
+func (x *PairAccept) GetClusterId() string {
+	if x != nil {
+		return x.ClusterId
+	}
+	return ""
+}
+
+// PairConfirm is sent by the joiner after a human compared the SAS.
+type PairConfirm struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Accept        bool                   `protobuf:"varint,1,opt,name=accept,proto3" json:"accept,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PairConfirm) Reset() {
+	*x = PairConfirm{}
+	mi := &file_raa_v1_control_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PairConfirm) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PairConfirm) ProtoMessage() {}
+
+func (x *PairConfirm) ProtoReflect() protoreflect.Message {
+	mi := &file_raa_v1_control_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PairConfirm.ProtoReflect.Descriptor instead.
+func (*PairConfirm) Descriptor() ([]byte, []int) {
+	return file_raa_v1_control_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *PairConfirm) GetAccept() bool {
+	if x != nil {
+		return x.Accept
+	}
+	return false
+}
+
+// PairResult closes the exchange so neither side has to guess.
+type PairResult struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Ok            bool                   `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
+	Reason        string                 `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PairResult) Reset() {
+	*x = PairResult{}
+	mi := &file_raa_v1_control_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PairResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PairResult) ProtoMessage() {}
+
+func (x *PairResult) ProtoReflect() protoreflect.Message {
+	mi := &file_raa_v1_control_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PairResult.ProtoReflect.Descriptor instead.
+func (*PairResult) Descriptor() ([]byte, []int) {
+	return file_raa_v1_control_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *PairResult) GetOk() bool {
+	if x != nil {
+		return x.Ok
+	}
+	return false
+}
+
+func (x *PairResult) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
 var File_raa_v1_control_proto protoreflect.FileDescriptor
 
 const file_raa_v1_control_proto_rawDesc = "" +
@@ -254,7 +553,32 @@ const file_raa_v1_control_proto_rawDesc = "" +
 	"\x05nonce\x18\x04 \x01(\fR\x05nonce\x12\x14\n" +
 	"\x05proof\x18\x05 \x01(\fR\x05proof\" \n" +
 	"\x06Reject\x12\x16\n" +
-	"\x06reason\x18\x01 \x01(\tR\x06reasonBDZBgithub.com/thinkingl/remote_anything_anywhere/internal/proto/raav1b\x06proto3"
+	"\x06reason\x18\x01 \x01(\tR\x06reason\"\xe0\x01\n" +
+	"\x06Invite\x12\x18\n" +
+	"\aversion\x18\x01 \x01(\rR\aversion\x12\x17\n" +
+	"\anode_id\x18\x02 \x01(\tR\x06nodeId\x12\x1d\n" +
+	"\n" +
+	"public_key\x18\x03 \x01(\fR\tpublicKey\x12\x1c\n" +
+	"\taddresses\x18\x04 \x03(\tR\taddresses\x12\x14\n" +
+	"\x05nonce\x18\x05 \x01(\fR\x05nonce\x12\x1d\n" +
+	"\n" +
+	"expires_at\x18\x06 \x01(\x03R\texpiresAt\x12\x1d\n" +
+	"\n" +
+	"cluster_id\x18\a \x01(\tR\tclusterId\x12\x12\n" +
+	"\x04kind\x18\b \x01(\tR\x04kind\"#\n" +
+	"\vPairRequest\x12\x14\n" +
+	"\x05proof\x18\x01 \x01(\fR\x05proof\"A\n" +
+	"\n" +
+	"PairAccept\x12\x14\n" +
+	"\x05proof\x18\x01 \x01(\fR\x05proof\x12\x1d\n" +
+	"\n" +
+	"cluster_id\x18\x02 \x01(\tR\tclusterId\"%\n" +
+	"\vPairConfirm\x12\x16\n" +
+	"\x06accept\x18\x01 \x01(\bR\x06accept\"4\n" +
+	"\n" +
+	"PairResult\x12\x0e\n" +
+	"\x02ok\x18\x01 \x01(\bR\x02ok\x12\x16\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reasonBDZBgithub.com/thinkingl/remote_anything_anywhere/internal/proto/raav1b\x06proto3"
 
 var (
 	file_raa_v1_control_proto_rawDescOnce sync.Once
@@ -268,11 +592,16 @@ func file_raa_v1_control_proto_rawDescGZIP() []byte {
 	return file_raa_v1_control_proto_rawDescData
 }
 
-var file_raa_v1_control_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
+var file_raa_v1_control_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
 var file_raa_v1_control_proto_goTypes = []any{
-	(*Hello)(nil),    // 0: raa.v1.Hello
-	(*HelloAck)(nil), // 1: raa.v1.HelloAck
-	(*Reject)(nil),   // 2: raa.v1.Reject
+	(*Hello)(nil),       // 0: raa.v1.Hello
+	(*HelloAck)(nil),    // 1: raa.v1.HelloAck
+	(*Reject)(nil),      // 2: raa.v1.Reject
+	(*Invite)(nil),      // 3: raa.v1.Invite
+	(*PairRequest)(nil), // 4: raa.v1.PairRequest
+	(*PairAccept)(nil),  // 5: raa.v1.PairAccept
+	(*PairConfirm)(nil), // 6: raa.v1.PairConfirm
+	(*PairResult)(nil),  // 7: raa.v1.PairResult
 }
 var file_raa_v1_control_proto_depIdxs = []int32{
 	0, // [0:0] is the sub-list for method output_type
@@ -293,7 +622,7 @@ func file_raa_v1_control_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_raa_v1_control_proto_rawDesc), len(file_raa_v1_control_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   3,
+			NumMessages:   8,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

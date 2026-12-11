@@ -2,18 +2,22 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/thinkingl/remote_anything_anywhere/internal/identity"
 	"github.com/thinkingl/remote_anything_anywhere/internal/node"
+	"github.com/thinkingl/remote_anything_anywhere/internal/pairing"
 	"github.com/thinkingl/remote_anything_anywhere/internal/paths"
 	"github.com/thinkingl/remote_anything_anywhere/internal/transport"
 )
@@ -35,6 +39,8 @@ Commands:
   info                print this instance's identity and paths
   serve [--listen]    listen for peers and report each authenticated connection
   dial --addr <addr>  connect to a peer and print its verified identity
+  invite [--listen]   mint a pairing invite and wait for one joiner
+  pair --code <code>  join using an invite and compare the confirmation code
   version             print the version
 
 Global flags:
@@ -81,6 +87,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return cmdServe(layout, cmdArgs, stdout, stderr)
 	case "dial":
 		return cmdDial(layout, cmdArgs, stdout, stderr)
+	case "invite":
+		return cmdInvite(layout, cmdArgs, stdout, stderr)
+	case "pair":
+		return cmdPair(layout, cmdArgs, stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "raa: unknown command %q\n\n", cmd)
 		global.Usage()
@@ -169,6 +179,151 @@ func cmdServe(layout paths.Layout, args []string, stdout, stderr io.Writer) int 
 			conn.Close()
 		}()
 	}
+}
+
+func cmdInvite(layout paths.Layout, args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("invite", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	listen := fs.String("listen", "127.0.0.1:7421", "address to listen on while waiting")
+	advertise := fs.String("advertise", "", "address to put in the invite (needed when listening on 0.0.0.0)")
+	ttl := fs.Duration("ttl", 30*time.Minute, "how long the invite stays valid")
+	kind := fs.String("kind", "friend", "relationship to offer: friend or cluster")
+	yes := fs.Bool("yes", false, "accept without prompting (for scripting)")
+	codeOut := fs.String("code-out", "", "write the invite code to this file instead of only printing it")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+
+	n, err := node.Open(layout, node.Options{})
+	if err != nil {
+		fmt.Fprintf(stderr, "raa: %v\n", err)
+		return 1
+	}
+	defer n.Close()
+
+	srv, err := transport.Listen(*listen, n.ID)
+	if err != nil {
+		fmt.Fprintf(stderr, "raa: %v\n", err)
+		return 1
+	}
+	defer srv.Close()
+
+	addr := *advertise
+	if addr == "" {
+		host, port, splitErr := net.SplitHostPort(srv.Addr().String())
+		if splitErr != nil || host == "0.0.0.0" || host == "::" {
+			fmt.Fprintf(stderr, "raa: listening on %s is not reachable by peers; pass --advertise <host:port>\n", srv.Addr())
+			return 2
+		}
+		addr = net.JoinHostPort(host, port)
+	}
+
+	inv, err := pairing.NewInvite(n.ID, []string{addr}, pairing.Kind(*kind), n.ClusterID, *ttl, time.Now())
+	if err != nil {
+		fmt.Fprintf(stderr, "raa: %v\n", err)
+		return 1
+	}
+	code, err := inv.String()
+	if err != nil {
+		fmt.Fprintf(stderr, "raa: %v\n", err)
+		return 1
+	}
+
+	if *codeOut != "" {
+		if err := os.WriteFile(*codeOut, []byte(code), 0o600); err != nil {
+			fmt.Fprintf(stderr, "raa: write invite code: %v\n", err)
+			return 1
+		}
+	}
+
+	fmt.Fprintf(stdout, "node_id:  %s\n", n.ID.ID)
+	fmt.Fprintf(stdout, "invite (%s, expires %s):\n\n%s\n\n",
+		inv.Kind, inv.ExpiresAt.Format(time.RFC3339), indent(code))
+	fmt.Fprintln(stdout, "waiting for the other side...")
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	confirm := promptConfirm(stdout, stderr)
+	if *yes {
+		confirm = func(string) (bool, error) { return true, nil }
+	}
+	res, err := pairing.Accept(ctx, pairing.Config{
+		ID:      n.ID,
+		Store:   n.Store,
+		Confirm: confirm,
+	}, srv, inv)
+	if err != nil {
+		fmt.Fprintf(stderr, "raa: %v\n", err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "\npaired with %s (%s)\n", res.Peer.NodeID, res.Peer.Relation)
+	return 0
+}
+
+func cmdPair(layout paths.Layout, args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("pair", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	code := fs.String("code", "", "invite code (omit to read it from stdin)")
+	yes := fs.Bool("yes", false, "accept without prompting (for scripting)")
+	timeout := fs.Duration("timeout", 10*time.Minute, "overall timeout")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+
+	n, err := node.Open(layout, node.Options{})
+	if err != nil {
+		fmt.Fprintf(stderr, "raa: %v\n", err)
+		return 1
+	}
+	defer n.Close()
+
+	text := *code
+	if text == "" {
+		fmt.Fprintln(stdout, "paste the invite code, then press enter:")
+		line, readErr := bufio.NewReader(os.Stdin).ReadString('\n')
+		if readErr != nil && line == "" {
+			fmt.Fprintf(stderr, "raa: read invite: %v\n", readErr)
+			return 1
+		}
+		text = line
+	}
+
+	confirm := promptConfirm(stdout, stderr)
+	if *yes {
+		confirm = func(string) (bool, error) { return true, nil }
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
+	defer cancel()
+
+	res, err := pairing.Join(ctx, pairing.Config{ID: n.ID, Store: n.Store, Confirm: confirm}, text)
+	if err != nil {
+		fmt.Fprintf(stderr, "raa: %v\n", err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "\npaired with %s (%s)\n", res.Peer.NodeID, res.Peer.Relation)
+	return 0
+}
+
+// promptConfirm shows the pairing code and asks a human whether it matches.
+//
+// The default is "no" on purpose: a stray Enter must never accept a pairing.
+func promptConfirm(stdout, stderr io.Writer) func(string) (bool, error) {
+	return func(sas string) (bool, error) {
+		fmt.Fprintf(stdout, "\n  confirmation code:  %s\n", sas)
+		fmt.Fprint(stdout, "  does the other device show the same code? [y/N] ")
+		line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+		if err != nil && line == "" {
+			return false, fmt.Errorf("read confirmation: %w", err)
+		}
+		answer := strings.ToLower(strings.TrimSpace(line))
+		return answer == "y" || answer == "yes", nil
+	}
+}
+
+func indent(s string) string {
+	return "  " + strings.ReplaceAll(s, "\n", "\n  ")
 }
 
 func cmdDial(layout paths.Layout, args []string, stdout, stderr io.Writer) int {

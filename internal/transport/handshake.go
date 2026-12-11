@@ -5,17 +5,15 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"encoding/binary"
 	"errors"
 	"fmt"
-	"io"
 	"time"
 
 	"github.com/quic-go/quic-go"
-	"google.golang.org/protobuf/proto"
 
 	"github.com/thinkingl/remote_anything_anywhere/internal/identity"
 	raav1 "github.com/thinkingl/remote_anything_anywhere/internal/proto/raav1"
+	"github.com/thinkingl/remote_anything_anywhere/internal/wire"
 )
 
 const (
@@ -45,7 +43,7 @@ func serverHandshake(ctx context.Context, qc *quic.Conn, id *identity.Identity) 
 	_ = stream.SetDeadline(time.Now().Add(handshakeTimeout))
 
 	var hello raav1.Hello
-	if err := readMessage(stream, &hello); err != nil {
+	if err := wire.ReadFrame(stream, &hello); err != nil {
 		return Peer{}, fmt.Errorf("transport: read hello: %w", err)
 	}
 	peer, err := validateHello(&hello, pub)
@@ -64,7 +62,7 @@ func serverHandshake(ctx context.Context, qc *quic.Conn, id *identity.Identity) 
 		Nonce:           serverNonce,
 		Proof:           id.Sign(ackPayload(hello.GetNonce(), serverNonce)),
 	}
-	if err := writeMessage(stream, ack); err != nil {
+	if err := wire.WriteFrame(stream, ack); err != nil {
 		return Peer{}, fmt.Errorf("transport: write ack: %w", err)
 	}
 	return peer, nil
@@ -93,12 +91,12 @@ func clientHandshake(ctx context.Context, qc *quic.Conn, id *identity.Identity) 
 		PublicKey:       id.Public,
 		Nonce:           clientNonce,
 	}
-	if err := writeMessage(stream, hello); err != nil {
+	if err := wire.WriteFrame(stream, hello); err != nil {
 		return Peer{}, fmt.Errorf("transport: write hello: %w", err)
 	}
 
 	var ack raav1.HelloAck
-	if err := readMessage(stream, &ack); err != nil {
+	if err := wire.ReadFrame(stream, &ack); err != nil {
 		return Peer{}, fmt.Errorf("transport: read ack: %w", err)
 	}
 	peer, err := validateAck(&ack, pub, clientNonce)
@@ -164,42 +162,4 @@ func ackPayload(clientNonce, serverNonce []byte) []byte {
 	h.Write(clientNonce)
 	h.Write(serverNonce)
 	return h.Sum(nil)
-}
-
-func writeMessage(w io.Writer, m proto.Message) error {
-	body, err := proto.Marshal(m)
-	if err != nil {
-		return fmt.Errorf("transport: marshal: %w", err)
-	}
-	if len(body) > maxFrameSize {
-		return fmt.Errorf("transport: message of %d bytes exceeds the limit", len(body))
-	}
-	var hdr [4]byte
-	binary.BigEndian.PutUint32(hdr[:], uint32(len(body)))
-	if _, err := w.Write(hdr[:]); err != nil {
-		return fmt.Errorf("transport: write header: %w", err)
-	}
-	if _, err := w.Write(body); err != nil {
-		return fmt.Errorf("transport: write body: %w", err)
-	}
-	return nil
-}
-
-func readMessage(r io.Reader, m proto.Message) error {
-	var hdr [4]byte
-	if _, err := io.ReadFull(r, hdr[:]); err != nil {
-		return fmt.Errorf("transport: read header: %w", err)
-	}
-	n := binary.BigEndian.Uint32(hdr[:])
-	if n > maxFrameSize {
-		return fmt.Errorf("transport: frame of %d bytes exceeds the limit", n)
-	}
-	body := make([]byte, n)
-	if _, err := io.ReadFull(r, body); err != nil {
-		return fmt.Errorf("transport: read body: %w", err)
-	}
-	if err := proto.Unmarshal(body, m); err != nil {
-		return fmt.Errorf("transport: unmarshal: %w", err)
-	}
-	return nil
 }

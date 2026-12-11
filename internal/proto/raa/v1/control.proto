@@ -39,3 +39,39 @@ message HelloAck {
 message Reject {
   string reason = 1;
 }
+
+// Invite is the out-of-band pairing token. Its nonce is a 256-bit secret: an
+// invite is a one-shot door key, not a business card, and anyone holding it can
+// attempt a pairing.
+message Invite {
+  uint32 version = 1;
+  string node_id = 2;
+  bytes public_key = 3;
+  repeated string addresses = 4;
+  bytes nonce = 5;
+  int64 expires_at = 6; // unix seconds
+  string cluster_id = 7;
+  string kind = 8; // "friend" or "cluster"
+}
+
+// PairRequest proves the joiner holds the invite.
+message PairRequest {
+  bytes proof = 1;
+}
+
+// PairAccept proves the inviter holds it too, and states the relationship.
+message PairAccept {
+  bytes proof = 1;
+  string cluster_id = 2;
+}
+
+// PairConfirm is sent by the joiner after a human compared the SAS.
+message PairConfirm {
+  bool accept = 1;
+}
+
+// PairResult closes the exchange so neither side has to guess.
+message PairResult {
+  bool ok = 1;
+  string reason = 2;
+}

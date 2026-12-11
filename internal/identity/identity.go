@@ -107,6 +107,37 @@ func decodeCrockford(r rune) (byte, bool) {
 	return 0, false
 }
 
+// EncodeBase32 renders bytes in the same alphabet as node ids, so that
+// anything a human has to transcribe looks and behaves consistently.
+func EncodeBase32(b []byte) string {
+	return crockford.EncodeToString(b)
+}
+
+// DecodeBase32 reverses EncodeBase32, tolerating separators, lower case and
+// the usual confusables.
+func DecodeBase32(s string) ([]byte, error) {
+	var b []rune
+	for _, r := range s {
+		switch r {
+		case '-', ' ', '\t', '\n', '\r':
+			continue
+		case 'i', 'I', 'l', 'L':
+			r = '1'
+		case 'o', 'O':
+			r = '0'
+		}
+		if r >= 'a' && r <= 'z' {
+			r -= 'a' - 'A'
+		}
+		b = append(b, r)
+	}
+	out, err := crockford.DecodeString(string(b))
+	if err != nil {
+		return nil, fmt.Errorf("identity: decode base32: %w", err)
+	}
+	return out, nil
+}
+
 // Identity is a node's long-term key pair and derived ID.
 type Identity struct {
 	Private ed25519.PrivateKey
