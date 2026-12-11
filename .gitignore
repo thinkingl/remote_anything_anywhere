@@ -1,0 +1,17 @@
+# Build output
+/bin/
+/dist/
+web/dist/
+
+# Test and coverage artifacts
+*.test
+coverage.out
+
+# Local state (never commit keys or data roots)
+/.raa/
+*.key
+
+# Editors
+.idea/
+.vscode/
+*.swp
