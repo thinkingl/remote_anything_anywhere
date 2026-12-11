@@ -3,12 +3,19 @@
 | 项 | 内容 |
 | --- | --- |
 | 文档状态 | 草案（Draft），随实现迭代 |
-| 版本 | d0.1 |
+| 版本 | d0.2 |
 | 最后更新 | 2026-12-11 |
 | 对应需求 | [requirements.zh-CN.md](./requirements.zh-CN.md) v0.5 |
 | 文档范围 | 技术架构、协议、数据模型与模块边界。**不含**界面视觉设计与具体代码 |
 
 > 本文档回答"怎么实现"。凡是与需求冲突的地方，以需求为准；凡是需求没规定的，本文档做决定并记录理由（§14）。
+
+## 0. 变更记录
+
+| 版本 | 日期 | 变更 |
+| --- | --- | --- |
+| d0.1 | 2026-12-11 | 初稿 |
+| d0.2 | 2026-12-11 | 评审反馈：数据目录由硬编码 XDG 路径改为**可注入的数据根**（§2.3），补齐实例隔离、flock 防双开、端口发现与测试约束；私钥路径、控制台绑定、systemd 单元随之调整 |
 
 ---
 
@@ -93,6 +100,60 @@
 
 **关键约束**：`transport` 只负责把已加密的字节送达，资源层永远不感知路径；`policy` 在资源打开前被调用且**不可被资源层绕过**。
 
+### 2.3 实例与数据目录
+
+> **一个进程 = 一个实例。所有路径都从「数据根」派生，绝不硬编码 `~/.local/share`。**
+
+硬编码路径会直接杀死两件事：一台机器跑两个实例，以及本机自动化测试的隔离性。因此数据根必须是**可注入**的。
+
+**解析优先级（高 → 低）**
+
+| 顺序 | 来源 | 展开 |
+| --- | --- | --- |
+| 1 | `--data-dir <PATH>` | 直接作为数据根 |
+| 2 | 环境变量 `RAA_DATA_DIR` | 同上 |
+| 3 | `--instance <NAME>` | `<默认根>/instances/<NAME>` |
+| 4 | 默认 | `$XDG_DATA_HOME/raa`（退化为 `~/.local/share/raa`） |
+
+默认实例保持在根目录而不放进 `instances/`，这样"单实例用户"的路径在引入多实例后**不变**，不需要迁移。
+
+**目录布局**
+
+```
+<data_root>/
+├── identity/node.key     # 0600
+├── raa.db                # SQLite (WAL)
+├── instance.lock         # flock，防双开
+├── endpoint.json         # 实际监听地址、pid、instance 名、版本
+├── console.token         # 控制台令牌，目录 0700
+├── backups/
+└── logs/                 # 可选
+```
+
+**并发保护**：启动时对 `instance.lock` 加排他 flock。拿不到就**立刻退出**并提示「该数据目录正被 pid=N 使用」。同一身份绝不允许两个进程同时运行 —— nonce 复用和隧道状态冲突会直接破坏安全模型，这不是"多实例"而是"双写"。
+
+**端口发现**：`--listen` 与 `--console` 都接受 `:0`（内核分配）。绑定成功后把**实际地址**写入 `endpoint.json`（0600），CLI 与测试读它，而不是猜端口。
+
+**CLI 参数**
+
+| 参数 | 默认 | 说明 |
+| --- | --- | --- |
+| `--data-dir` | — | 数据根，覆盖一切 |
+| `--instance` | `default` | 实例名，决定子目录与配置文件名 |
+| `--config` | `$XDG_CONFIG_HOME/raa/<instance>.toml` | 配置文件 |
+| `--listen` | `0.0.0.0:7420` | 节点间 QUIC 监听 |
+| `--console` | `127.0.0.1:7421` | 本地控制台（**只允许 loopback**） |
+| `--log-format` | `json` | |
+
+**对测试的硬要求**（写进设计，不是建议）
+
+1. 每个测试用例：`data_dir = t.TempDir()`、`--listen 127.0.0.1:0`、`--console 127.0.0.1:0`、**独立生成密钥**。
+2. 测试期间**不得触摸 `$HOME` 或 XDG 变量**；`TestMain` 里把 `XDG_DATA_HOME`/`XDG_CONFIG_HOME`/`XDG_RUNTIME_DIR` 指向临时目录，作为"忘传 data-dir"时的兜底防污染。
+3. 代码里不允许出现包级单例；node 必须由构造函数创建并可注入时钟、监听器和密钥源。
+4. 测试之间可并行：Ed25519 生成足够快，不要缓存密钥到全局。
+
+> 需求 FR-ID-06 里"多实例"是 P2 的产品能力（含实例管理 UI）；但**进程级的多实例与路径注入必须从 v0.1 就成立**，否则测试从第一天开始就是脏的。
+
 ---
 
 ## 3. 身份与密码学
@@ -118,7 +179,7 @@ cluster_id = base32(SHA-256(cluster_root_pubkey))[:16]
 
 ### 3.3 私钥存储
 
-- 路径：`$XDG_DATA_HOME/raa/identity/node.key`（默认 `~/.local/share/raa`）。
+- 路径：`<data_root>/identity/node.key`，数据根的解析规则见 §2.3 —— **不硬编码任何用户目录**。
 - 权限 `0600`，目录 `0700`。
 - **默认不加密**（本地攻击者已能读进程内存）；可选口令加密（Argon2id + XChaCha20-Poly1305），开启后启动需解锁。
 - 私钥只以 `ed25519.PrivateKey` 形式存在于内存，**不经过 JSON、不进日志、不进数据库**。
@@ -409,7 +470,8 @@ roots = ["/srv/data"]
 
 ### 8.1 绑定与认证
 
-- 只监听 `127.0.0.1`，端口固定 `7420`（可配置），冲突时回退随机端口并写入口文件。
+- 只监听 loopback，默认 `127.0.0.1:7421`，可用 `--console` 覆盖；支持 `:0` 由内核分配。
+- 实际监听地址写入 `<data_root>/endpoint.json`，CLI 与测试据此发现实例（§2.3），不猜端口。
 - 启动时生成 **console token**，写入 `0700` 目录下的文件，并注入页面。
 - 所有写操作要求：
   1. `Origin`/`Referer` 校验
@@ -504,7 +566,7 @@ SQLite（WAL 模式），单文件 `$DATA/raa.db`。
 ## 11. 可观测性
 
 - 结构化日志（slog，JSON），字段固定：`ts, level, node_id, peer_id, resource, action, result, path, hop, bytes`。
-- 核心指标（本地 Prometheus 端点 `127.0.0.1:7420/metrics`，可选关闭）：
+- 核心指标（挂在控制台同端口的 `/metrics`，仅 loopback，可关闭）：
   - 连接：活跃隧道数、按路径类型分布、握手时延
   - 打洞：成功率、尝试次数
   - 中继：转发字节、被拒绝次数、熔断次数
@@ -515,7 +577,8 @@ SQLite（WAL 模式），单文件 `$DATA/raa.db`。
 
 ## 12. 部署与升级
 
-- 单二进制：`raa`，子命令 `daemon`（默认）、`pair`、`status`、`backup`、`restore`。
+- 单二进制：`raa`，子命令 `daemon`（默认）、`pair`、`status`、`backup`、`restore`，均接受 `--data-dir` / `--instance`（§2.3）。
+- systemd：模板单元 `raa@.service`，`Instance=` 即实例名，一台机器可挂多个实例互不干扰。
 - 安装：`curl ... | sh` 或发行版包（后续）；systemd unit 随附。
 - 升级：先校验新版本，再原地替换二进制并 `restart`；已有连接会断，**不承诺**升级期间零中断（需求 OPS-03 在 v1 是"尽量"）。
 - 容器：`FROM gcr.io/distroless/static`，配置通过挂载卷，不写镜像。
@@ -563,6 +626,8 @@ SQLite（WAL 模式），单文件 `$DATA/raa.db`。
 | A8 | Protobuf | JSON / CBOR | 强类型、可演进、双端生成 |
 | A9 | 打洞用"信任节点观察"而非 STUN 服务器 | 部署 STUN | 不引入必须存在的基础设施 |
 | A10 | 资源清单按对端过滤 | 全量广播 | 避免未授权枚举 |
+| A11 | 数据根**可注入**（flag / env / instance 名），不硬编码 XDG 路径 | 固定 `~/.local/share/raa` | 否则无法一台机器跑多实例，也无法做干净的自动化测试 |
+| A12 | 同数据目录用 flock 禁止双开 | 允许并发 | 同一身份并发运行会破坏 nonce 与隧道状态 |
 
 ---
 
@@ -570,7 +635,7 @@ SQLite（WAL 模式），单文件 `$DATA/raa.db`。
 
 | 版本 | 本设计中的交付物 |
 | --- | --- |
-| v0.1 | identity、pairing（邀请码 + SAS）、cluster genesis、QUIC 直连、控制流握手、resource registry 骨架、本地控制台骨架 |
+| v0.1 | identity、pairing（邀请码 + SAS）、cluster genesis、QUIC 直连、控制流握手、resource registry 骨架、本地控制台骨架、**实例隔离与测试骨架（§2.3）** |
 | v0.2 | cluster 事件日志与同步、好友传播、fs.* 资源、grant 与时效、审计表、React 控制台主要页面 |
 | v0.3 | 打洞、net.signal、net.data 中继、svc.ssh、net.tunnel |
 | v0.4 | 多跳、配额与熔断、net.proxy、net.ip、计量 |
