@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft, pending review |
-| Version | v0.5 |
+| Version | v0.6 |
 | Last updated | 2026-12-10 |
 | Scope | Product requirements only. **Excludes** architecture and technology choices (technical constraints in §10; see [design.zh-CN.md](./design.zh-CN.md), English pending) |
 | Source of truth | The Chinese document [requirements.zh-CN.md](./requirements.zh-CN.md). If the two disagree, the Chinese version wins |
@@ -17,6 +17,7 @@
 | **v0.3** | 2026-12-10 | Introduced the **trust circle (Circle)**: same-user is transitive and forms an equivalence class rather than an edge, plus circle management and member sync requirements. Relay borrowing opens by default to "two hops along the trust chain", with quotas and circuit breakers. Added §15 decision log |
 | **v0.4** | 2026-12-11 | Circle joining is now **approval-free and instant**: circle-wide notification plus one-click removal by any member (removal is global). Removed nodes are blocklisted and re-joining needs all-member confirmation. Added join rate limiting; dropped the join-approval requirements |
 | **v0.5** | 2026-12-11 | "Same user" is redefined as a **user cluster**: same-user nodes are instances of one subject, so besides full resource sharing they also share **management authority** (each may administer the others) and **social identity** (friendships propagate across the cluster). Circles are replaced by clusters; one cluster per node instead of several circles. Cluster authentication is explicitly deferred to v1.1 |
+| **v0.6** | 2026-12-12 | Review feedback: added an optional **markerless transport profile** (P2) — frames carry no magic, version or algorithm id, are fixed-length and randomly padded, and algorithms are agreed by candidate set plus decrypt-and-verify. Also states that "no fingerprint" is not "censorship resistance", which stays an explicit non-goal |
 
 > ⚠️ Everything in v0.1 about "admins/members", "device enrollment codes" and "a central web console" is gone. Any remaining trace is a typo.
 
@@ -215,6 +216,7 @@ A single node is often both provider and consumer; any cluster member may act on
 | General VPN / global routing | Only minimal, per-resource exposure |
 | File synchronization | Access only, never sync |
 | **Relaying for arbitrary strangers** | v1's multi-hop ceiling is **two hops along the trust chain** (a friend of a friend). Anything wider depends on a discovery mechanism, see §6.3 |
+| **Censorship resistance / DPI circumvention** | The transport can avoid a matchable protocol fingerprint (FR-NET-10/11), but it does **not** promise to evade active probing or blocking. That is a different order of effort and risk, and would need its own project (Q19) |
 
 > On "open relaying": v1 already solves "two NATed machines connect through a third" — that needs no discovery.
 > Genuinely open relaying requires knowing which nodes exist, otherwise there is nothing to route through, so it ships with discovery in v2.
@@ -315,6 +317,8 @@ A single node is often both provider and consumer; any cluster member may act on
 | FR-NET-07 | Reconnect after brief interruptions without dropping the session | P1 | Recovers within 30 s |
 | FR-NET-08 | Try multiple candidate addresses in parallel, pick the lowest latency | P1 | Relays are used only when direct is not possible |
 | FR-NET-09 | Keepalive and half-open detection | P1 | A crashed peer is detected within 60 s |
+| FR-NET-10 | Optional **markerless transport profile**: frames carry no magic, version or algorithm id, are fixed length and randomly padded | P2 | Captures reveal nothing about the algorithm; frame length never varies with it |
+| FR-NET-11 | Algorithm agreement is **never negotiated in the clear**: both sides use a candidate set plus decrypt-and-verify | P2 | No algorithm field exists on the wire; both sides can independently verify the outcome |
 
 ### 7.6 Relaying and multi-hop (FR-RLY)
 
@@ -615,6 +619,7 @@ A single node is often both provider and consumer; any cluster member may act on
 | Q16 | Are **multiple clusters** needed (e.g. separating "personal" from "work")? The current design allows exactly one cluster per node | Data model and UI |
 | Q17 | What form should cluster authentication take (shared passphrase / TOTP / device cross-signature / hardware key), and is v1.1 soon enough? | Security strength vs effort |
 | Q18 | Should there be a **read-only member** tier (can see, cannot change)? | Whether administration needs tiers |
+| Q19 | Should **censorship resistance** become a product goal? Today we only do "no fingerprint", not "no blocking" | Whether to start a separate effort, and where the risk boundary sits |
 
 ## 14. MoSCoW summary
 
@@ -622,7 +627,7 @@ A single node is often both provider and consumer; any cluster member may act on
 | --- | --- |
 | **Must (P0)** | Identity and node_id, encrypted backup, invite + confirmation pairing, **clusters (resources/administration/social triple + instant join + notification and blast radius + credential invalidation on removal + blocklist)**, **cluster-wide friend propagation**, traceable administration, resource model and visibility, per-resource grants with expiry, grant overview, direct connect, hole punching and fallback, signaling and data relay, **quotas and circuit breakers**, loop prevention, E2EE, file list/read, SSH, port tunneling, local console, audit, path traversal and source validation |
 | **Should (P1)** | File write, finer quotas, usage accounting, more than two hops, relay scope policy, reconnect, multi-address selection, health checks, log export, metrics, alias, identity retirement, cluster member view, aggregated friends view, confirmation for sensitive admin actions |
-| **Could (P2)** | Remote desktop, friends-list resource, request/approve flow, third-party resource types, multi-instance, themes and i18n, QR / LAN discovery, **cluster authentication (v1.1)**, read-only member tier |
+| **Could (P2)** | Remote desktop, friends-list resource, request/approve flow, third-party resource types, multi-instance, themes and i18n, QR / LAN discovery, **cluster authentication (v1.1)**, read-only member tier, **markerless transport profile** |
 | **Won't (v1)** | Central accounts, public discovery, relaying for arbitrary strangers, Windows/macOS, mobile, multi-user hosts, billing/incentives, general VPN, file sync |
 
 ## 15. Decision log
