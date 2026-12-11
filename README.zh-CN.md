@@ -6,8 +6,8 @@
 
 `状态：需求梳理中` · `许可证：待定` · `Linux 优先` · `Go 后端`
 
-> ⚠️ **目前还没有代码。** 仓库里只有需求与设计意图。
-> 下面的模型是评审中的草案，详见[待确认问题](./docs/requirements.zh-CN.md#13-待确认问题)。
+> 🚧 **v0.1 走通了主链路**：身份 → 配对 → 授权 → 远端资源调用 → 本地控制台。
+> 还没有做的：集群加入、打洞、中继、远程桌面。
 
 ---
 
@@ -111,6 +111,33 @@
 | v0.4 | 能借道 | 两跳 + 代理 / 公网出口 + 配额与熔断 | ⬜ 待开始 |
 | v1.0 | 能交付 | 备份恢复、日志、稳定性、arm64 | ⬜ 待开始 |
 | **v1.1** | 能信任 | 集群级二次认证：加好友、移出成员、改授权需二次验证 | ⬜ 待开始 |
+
+## 快速开始
+
+```bash
+make build                        # 或 go build ./cmd/raa
+
+# 两台机器各建一个节点
+./bin/raa --data-dir ./A init
+./bin/raa --data-dir ./B init
+
+# 在 A 上生成邀请码，在 B 上输入
+./bin/raa --data-dir ./A invite --listen 127.0.0.1:7421
+./bin/raa --data-dir ./B pair --code <邀请码>
+
+# A 授权 B 访问 files 资源
+./bin/raa --data-dir ./A grant --peer <B 的 node_id> --resource files
+
+# A 跑起来并共享一个目录
+./bin/raa --data-dir ./A serve --listen 127.0.0.1:7420 \
+    --console 127.0.0.1:7421 --share ~/shared
+
+# B 调用
+./bin/raa --data-dir ./B call --addr 127.0.0.1:7420 \
+    --resource files --op list --args '{"path":"."}'
+```
+
+浏览器打开 `http://127.0.0.1:7421` 就是本机控制台。
 
 ## 文档
 

@@ -9,13 +9,13 @@ import (
 // Entries are append-only. The database enforces that with triggers, so a bug
 // cannot quietly rewrite history.
 type AuditEntry struct {
-	ID     int64
-	TS     int64
-	Actor  string // node id, or "local"
-	Target string // node id, resource id, ...
-	Action string // stable verb, e.g. "peer.trust"
-	Result string // "ok" | "denied" | "error"
-	Detail string // JSON object; empty is normalised to "{}"
+	ID     int64  `json:"id"`
+	TS     int64  `json:"ts"`
+	Actor  string `json:"actor"`  // node id, or "local"
+	Target string `json:"target"` // node id, resource id, ...
+	Action string `json:"action"` // stable verb, e.g. "peer.trust"
+	Result string `json:"result"` // "ok" | "denied" | "error"
+	Detail string `json:"detail"` // JSON object; empty is normalised to "{}"
 }
 
 // AppendAudit writes an entry and returns it with the assigned id.

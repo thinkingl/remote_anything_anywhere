@@ -35,13 +35,13 @@ func (c Config) now() time.Time {
 
 // Handler builds the API router.
 func Handler(cfg Config) http.Handler {
-	mux := http.NewServeMux()
+	api := http.NewServeMux()
 
-	mux.HandleFunc("GET /api/v1/health", func(w http.ResponseWriter, r *http.Request) {
+	api.HandleFunc("GET /api/v1/health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
 
-	mux.HandleFunc("GET /api/v1/self", func(w http.ResponseWriter, r *http.Request) {
+	api.HandleFunc("GET /api/v1/self", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"node_id":    cfg.Node.ID.ID.Raw(),
 			"public_key": fmt.Sprintf("%x", cfg.Node.ID.Public),
@@ -51,7 +51,7 @@ func Handler(cfg Config) http.Handler {
 		})
 	})
 
-	mux.HandleFunc("GET /api/v1/peers", func(w http.ResponseWriter, r *http.Request) {
+	api.HandleFunc("GET /api/v1/peers", func(w http.ResponseWriter, r *http.Request) {
 		peers, err := cfg.Node.Store.ListPeers()
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err)
@@ -79,7 +79,7 @@ func Handler(cfg Config) http.Handler {
 		writeJSON(w, http.StatusOK, map[string]any{"peers": out})
 	})
 
-	mux.HandleFunc("GET /api/v1/resources", func(w http.ResponseWriter, r *http.Request) {
+	api.HandleFunc("GET /api/v1/resources", func(w http.ResponseWriter, r *http.Request) {
 		manifests := cfg.Registry.Manifests()
 		type resourceView struct {
 			ID         string   `json:"id"`
@@ -101,7 +101,7 @@ func Handler(cfg Config) http.Handler {
 		writeJSON(w, http.StatusOK, map[string]any{"resources": out})
 	})
 
-	mux.HandleFunc("GET /api/v1/grants", func(w http.ResponseWriter, r *http.Request) {
+	api.HandleFunc("GET /api/v1/grants", func(w http.ResponseWriter, r *http.Request) {
 		grants, err := cfg.Node.Store.ListGrants()
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err)
@@ -125,7 +125,7 @@ func Handler(cfg Config) http.Handler {
 		writeJSON(w, http.StatusOK, map[string]any{"grants": out})
 	})
 
-	mux.HandleFunc("POST /api/v1/grants", func(w http.ResponseWriter, r *http.Request) {
+	api.HandleFunc("POST /api/v1/grants", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			PeerID     string `json:"peer_id"`
 			ResourceID string `json:"resource_id"`
@@ -146,7 +146,7 @@ func Handler(cfg Config) http.Handler {
 		writeJSON(w, http.StatusCreated, map[string]string{"status": "granted"})
 	})
 
-	mux.HandleFunc("DELETE /api/v1/grants", func(w http.ResponseWriter, r *http.Request) {
+	api.HandleFunc("DELETE /api/v1/grants", func(w http.ResponseWriter, r *http.Request) {
 		peer := r.URL.Query().Get("peer_id")
 		res := r.URL.Query().Get("resource_id")
 		if peer == "" || res == "" {
@@ -168,7 +168,7 @@ func Handler(cfg Config) http.Handler {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "revoked"})
 	})
 
-	mux.HandleFunc("GET /api/v1/audit", func(w http.ResponseWriter, r *http.Request) {
+	api.HandleFunc("GET /api/v1/audit", func(w http.ResponseWriter, r *http.Request) {
 		limit := 100
 		if raw := r.URL.Query().Get("limit"); raw != "" {
 			n, err := strconv.Atoi(raw)
@@ -186,12 +186,26 @@ func Handler(cfg Config) http.Handler {
 		writeJSON(w, http.StatusOK, map[string]any{"entries": entries})
 	})
 
-	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprintf(w, placeholderPage, cfg.Node.ID.ID, cfg.Token)
-	})
+	// The page itself is not behind the token: a browser cannot attach a
+	// header to a navigation, so the token is injected into the document and
+	// every subsequent API call carries it. Assets are public for the same
+	// reason -- they contain no secrets.
+	var app http.Handler
+	built, err := staticHandler(cfg.Token)
+	if err != nil {
+		// Without the built assets there is nothing meaningful to serve; make
+		// the failure obvious instead of returning a blank page.
+		app = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "console assets are missing; run `make web`", http.StatusInternalServerError)
+		})
+	} else {
+		app = built
+	}
 
-	return tokenMiddleware(cfg.Token, mux)
+	root := http.NewServeMux()
+	root.Handle("/api/", tokenMiddleware(cfg.Token, api))
+	root.Handle("/", app)
+	return securityHeaders(root)
 }
 
 var errInternal = errors.New("console: internal")
@@ -263,19 +277,3 @@ func (s *Server) Serve() error {
 
 // Close shuts the listener down.
 func (s *Server) Close() error { return s.http.Close() }
-
-const placeholderPage = `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<title>raa — %[1]s</title>
-<meta name="raa-token" content="%[2]s">
-</head>
-<body style="font-family: system-ui, sans-serif; max-width: 40rem; margin: 4rem auto;">
-<h1>Remote Anything Anywhere</h1>
-<p>Node <code>%[1]s</code> is running.</p>
-<p>The management UI is not built yet; the JSON API is available under
-<code>/api/v1/</code>.</p>
-</body>
-</html>
-`

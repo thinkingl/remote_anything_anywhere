@@ -112,6 +112,33 @@ Revocation is one click and takes effect in seconds. Same-user is not a separate
 | v1.0 | Ships | Backup/restore, logging, stability, arm64 | ⬜ planned |
 | **v1.1** | Trusts | Cluster second factor for add-friend, remove-member and grant changes | ⬜ planned |
 
+## Quick start
+
+```bash
+make build                        # or: go build ./cmd/raa
+
+# one node per machine
+./bin/raa --data-dir ./A init
+./bin/raa --data-dir ./B init
+
+# A prints an invite, B consumes it
+./bin/raa --data-dir ./A invite --listen 127.0.0.1:7421
+./bin/raa --data-dir ./B pair --code <invite>
+
+# A grants B access to the "files" resource
+./bin/raa --data-dir ./A grant --peer <B node id> --resource files
+
+# A serves a directory
+./bin/raa --data-dir ./A serve --listen 127.0.0.1:7420 \
+    --console 127.0.0.1:7421 --share ~/shared
+
+# B calls it
+./bin/raa --data-dir ./B call --addr 127.0.0.1:7420 \
+    --resource files --op list --args '{"path":"."}'
+```
+
+Open `http://127.0.0.1:7421` for the local console.
+
 ## Documentation
 
 - [Requirements (English)](./docs/requirements.md)
