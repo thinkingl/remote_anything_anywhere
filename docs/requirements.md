@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft, pending review |
-| Version | v0.7 |
+| Version | v0.8 |
 | Last updated | 2026-12-10 |
 | Scope | Product requirements only. **Excludes** architecture and technology choices (technical constraints in §10; see [design.zh-CN.md](./design.zh-CN.md), English pending) |
 | Source of truth | The Chinese document [requirements.zh-CN.md](./requirements.zh-CN.md). If the two disagree, the Chinese version wins |
@@ -19,6 +19,7 @@
 | **v0.5** | 2026-12-11 | "Same user" is redefined as a **user cluster**: same-user nodes are instances of one subject, so besides full resource sharing they also share **management authority** (each may administer the others) and **social identity** (friendships propagate across the cluster). Circles are replaced by clusters; one cluster per node instead of several circles. Cluster authentication is explicitly deferred to v1.1 |
 | **v0.6** | 2026-12-12 | Review feedback: added an optional **markerless transport profile** (P2) — frames carry no magic, version or algorithm id, are fixed-length and randomly padded, and algorithms are agreed by candidate set plus decrypt-and-verify. Also states that "no fingerprint" is not "censorship resistance", which stays an explicit non-goal |
 | **v0.7** | 2026-12-12 | Follow-up: (1) frame length becomes **randomised padding within size classes**, with the length distribution required to be independent of the algorithm; (2) added **relationship keys** — each pair of nodes holds its own communication key pair, signed by the identity key, rotatable per relationship; (3) forward secrecy is explicitly provided by per-session ephemeral DH, not by static keys |
+| **v0.8** | 2026-12-12 | Follow-up: **data frames and signalling frames are now treated differently** — data frames are not padded (their length is driven by the payload), only signalling frames get randomised size-class padding |
 
 > ⚠️ Everything in v0.1 about "admins/members", "device enrollment codes" and "a central web console" is gone. Any remaining trace is a typo.
 
@@ -320,7 +321,7 @@ A single node is often both provider and consumer; any cluster member may act on
 | FR-NET-07 | Reconnect after brief interruptions without dropping the session | P1 | Recovers within 30 s |
 | FR-NET-08 | Try multiple candidate addresses in parallel, pick the lowest latency | P1 | Relays are used only when direct is not possible |
 | FR-NET-09 | Keepalive and half-open detection | P1 | A crashed peer is detected within 60 s |
-| FR-NET-10 | Optional **markerless transport profile**: frames carry no magic, version or algorithm id; length is drawn at random from size classes and padded | P2 | Captures reveal nothing about the algorithm; the length distribution is independent of it |
+| FR-NET-10 | Optional **markerless transport profile**: frames carry no magic, version or algorithm id; **signalling frames** draw their length at random from size classes, data frames are not padded | P2 | Captures reveal nothing about the algorithm; the signalling length distribution is independent of it |
 | FR-NET-12 | **Forward secrecy**: every session key must be derived with a fresh ephemeral DH contribution | P1 | Leaking a static key cannot decrypt past sessions |
 | FR-NET-11 | Algorithm agreement is **never negotiated in the clear**: both sides use a candidate set plus decrypt-and-verify | P2 | No algorithm field exists on the wire; both sides can independently verify the outcome |
 
