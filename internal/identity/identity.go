@@ -43,6 +43,19 @@ func DeriveNodeID(pub ed25519.PublicKey) NodeID {
 	return NodeID(enc[:NodeIDLen])
 }
 
+// DeriveClusterID returns the cluster identifier founded by pub.
+//
+// It is domain-separated from NodeID on purpose: a cluster identity should not
+// be mistakable for the founding node's identity, even though both are derived
+// from the same key.
+func DeriveClusterID(pub ed25519.PublicKey) string {
+	h := sha256.New()
+	h.Write([]byte("raa/v1/cluster"))
+	h.Write(pub)
+	sum := h.Sum(nil)
+	return crockford.EncodeToString(sum[:nodeIDBytes])
+}
+
 // String renders the ID in 4-4-4-4 groups, which is how humans compare it.
 func (n NodeID) String() string {
 	s := string(n)

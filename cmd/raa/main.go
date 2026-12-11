@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/thinkingl/remote_anything_anywhere/internal/identity"
-	"github.com/thinkingl/remote_anything_anywhere/internal/lockfile"
+	"github.com/thinkingl/remote_anything_anywhere/internal/node"
 	"github.com/thinkingl/remote_anything_anywhere/internal/paths"
 	"github.com/thinkingl/remote_anything_anywhere/internal/transport"
 )
@@ -89,28 +89,16 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 func cmdInit(layout paths.Layout, stdout, stderr io.Writer) int {
-	if err := paths.EnsureLayout(layout); err != nil {
-		fmt.Fprintf(stderr, "raa: %v\n", err)
-		return 1
-	}
-	lock, err := lockfile.Acquire(layout.LockFile)
+	n, err := node.Open(layout, node.Options{CreateIdentity: true})
 	if err != nil {
 		fmt.Fprintf(stderr, "raa: %v\n", err)
 		return 1
 	}
-	defer lock.Close()
+	defer n.Close()
 
-	id, created, err := identity.LoadOrCreate(layout.DataRoot)
-	if err != nil {
-		fmt.Fprintf(stderr, "raa: %v\n", err)
-		return 1
-	}
-	if created {
-		fmt.Fprintf(stdout, "created identity %s\n", id.ID)
-	} else {
-		fmt.Fprintf(stdout, "identity already exists: %s\n", id.ID)
-	}
-	fmt.Fprintf(stdout, "data root: %s\n", layout.DataRoot)
+	fmt.Fprintf(stdout, "node_id:    %s\n", n.ID.ID)
+	fmt.Fprintf(stdout, "cluster_id: %s\n", n.ClusterID)
+	fmt.Fprintf(stdout, "data root:  %s\n", layout.DataRoot)
 	return 0
 }
 
@@ -139,14 +127,14 @@ func cmdServe(layout paths.Layout, args []string, stdout, stderr io.Writer) int 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	id, lock, err := loadForRun(layout)
+	n, err := node.Open(layout, node.Options{})
 	if err != nil {
 		fmt.Fprintf(stderr, "raa: %v\n", err)
 		return 1
 	}
-	defer lock.Close()
+	defer n.Close()
 
-	srv, err := transport.Listen(*listen, id)
+	srv, err := transport.Listen(*listen, n.ID)
 	if err != nil {
 		fmt.Fprintf(stderr, "raa: %v\n", err)
 		return 1
@@ -158,7 +146,7 @@ func cmdServe(layout paths.Layout, args []string, stdout, stderr io.Writer) int 
 		fmt.Fprintf(stderr, "rejected a connection: %v\n", err)
 	}
 
-	fmt.Fprintf(stdout, "node_id:  %s\n", id.ID)
+	fmt.Fprintf(stdout, "node_id:  %s\n", n.ID.ID)
 	fmt.Fprintf(stdout, "listening on %s\n", srv.Addr())
 
 	for {
@@ -171,6 +159,9 @@ func cmdServe(layout paths.Layout, args []string, stdout, stderr io.Writer) int 
 			return 1
 		}
 		fmt.Fprintf(stdout, "peer %s from %s\n", conn.Peer.NodeID, conn.RemoteAddr())
+		if err := n.Audit(conn.Peer.NodeID.Raw(), n.ID.ID.Raw(), "peer.connect", "ok", `{"addr":"`+conn.RemoteAddr().String()+`"}`); err != nil {
+			fmt.Fprintf(stderr, "raa: audit: %v\n", err)
+		}
 		// The connection is kept open so the peer can follow up with a
 		// stream; closing it here would make the report a lie.
 		go func() {
@@ -196,14 +187,14 @@ func cmdDial(layout paths.Layout, args []string, stdout, stderr io.Writer) int {
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
 
-	id, err := identity.Load(layout.DataRoot)
+	n, err := node.Open(layout, node.Options{})
 	if err != nil {
 		fmt.Fprintf(stderr, "raa: %v\n", err)
-		fmt.Fprintf(stderr, "hint: run `raa init` first\n")
 		return 1
 	}
+	defer n.Close()
 
-	conn, err := transport.Dial(ctx, *addr, id)
+	conn, err := transport.Dial(ctx, *addr, n.ID)
 	if err != nil {
 		fmt.Fprintf(stderr, "raa: %v\n", err)
 		return 1
@@ -212,22 +203,4 @@ func cmdDial(layout paths.Layout, args []string, stdout, stderr io.Writer) int {
 
 	fmt.Fprintf(stdout, "connected to %s at %s\n", conn.Peer.NodeID, conn.RemoteAddr())
 	return 0
-}
-
-// loadForRun takes the instance lock and loads the identity, keeping the lock
-// held for the lifetime of the process: one identity must never run twice.
-func loadForRun(layout paths.Layout) (*identity.Identity, *lockfile.Lock, error) {
-	if err := paths.EnsureLayout(layout); err != nil {
-		return nil, nil, err
-	}
-	lock, err := lockfile.Acquire(layout.LockFile)
-	if err != nil {
-		return nil, nil, err
-	}
-	id, err := identity.Load(layout.DataRoot)
-	if err != nil {
-		lock.Close()
-		return nil, nil, fmt.Errorf("%w\nhint: run `raa init` first", err)
-	}
-	return id, lock, nil
 }
