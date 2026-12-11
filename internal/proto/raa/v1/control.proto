@@ -75,3 +75,30 @@ message PairResult {
   bool ok = 1;
   string reason = 2;
 }
+
+// ResourceOpen asks to use one resource on the peer.
+message ResourceOpen {
+  string resource_id = 1;
+  string op = 2;
+  bytes args = 3; // JSON; interpreted by the resource
+}
+
+// ResourceReply is the outcome. body is only meaningful when ok is true.
+message ResourceReply {
+  bool ok = 1;
+  bytes body = 2;
+  string error = 3;
+}
+
+// ResourceFrame carries a result after the initial ResourceReply: zero or
+// more data frames, then exactly one final frame.
+//
+// Streaming is framed rather than length-prefixed once, because an error can
+// happen after the first byte has already been produced (a directory read that
+// fails halfway), and the peer must be told instead of seeing a silent
+// truncation.
+message ResourceFrame {
+  bool end = 1;
+  bytes data = 2;
+  string error = 3;
+}

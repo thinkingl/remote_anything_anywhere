@@ -15,11 +15,16 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/thinkingl/remote_anything_anywhere/internal/agent"
 	"github.com/thinkingl/remote_anything_anywhere/internal/identity"
 	"github.com/thinkingl/remote_anything_anywhere/internal/node"
 	"github.com/thinkingl/remote_anything_anywhere/internal/pairing"
 	"github.com/thinkingl/remote_anything_anywhere/internal/paths"
+	raav1 "github.com/thinkingl/remote_anything_anywhere/internal/proto/raav1"
+	"github.com/thinkingl/remote_anything_anywhere/internal/resource"
+	"github.com/thinkingl/remote_anything_anywhere/internal/store"
 	"github.com/thinkingl/remote_anything_anywhere/internal/transport"
+	"github.com/thinkingl/remote_anything_anywhere/internal/wire"
 )
 
 // version is stamped at build time: -ldflags "-X main.version=1.2.3".
@@ -41,6 +46,9 @@ Commands:
   dial --addr <addr>  connect to a peer and print its verified identity
   invite [--listen]   mint a pairing invite and wait for one joiner
   pair --code <code>  join using an invite and compare the confirmation code
+  call --addr <addr>  invoke a resource on a peer (requires a grant, or same cluster)
+  peers               list remembered peers
+  grant --peer <id>   grant a peer access to a resource (use --revoke to remove)
   version             print the version
 
 Global flags:
@@ -91,6 +99,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return cmdInvite(layout, cmdArgs, stdout, stderr)
 	case "pair":
 		return cmdPair(layout, cmdArgs, stdout, stderr)
+	case "call":
+		return cmdCall(layout, cmdArgs, stdout, stderr)
+	case "peers":
+		return cmdPeers(layout, stdout, stderr)
+	case "grant":
+		return cmdGrant(layout, cmdArgs, stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "raa: unknown command %q\n\n", cmd)
 		global.Usage()
@@ -130,6 +144,10 @@ func cmdServe(layout paths.Layout, args []string, stdout, stderr io.Writer) int 
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	listen := fs.String("listen", "0.0.0.0:7420", "QUIC listen address")
+	share := fs.String("share", "", "directory to expose as the fs.list resource")
+	shareID := fs.String("share-id", "files", "resource id for --share")
+	shareTitle := fs.String("share-title", "Shared directory", "human title for --share")
+	shareVis := fs.String("share-visibility", "granted", "who may see the resource: peers, granted or hidden")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -143,6 +161,36 @@ func cmdServe(layout paths.Layout, args []string, stdout, stderr io.Writer) int 
 		return 1
 	}
 	defer n.Close()
+
+	registry := resource.NewRegistry()
+	if *share != "" {
+		res, err := resource.NewFSList(*shareID, *shareTitle, *share, resource.Visibility(*shareVis))
+		if err != nil {
+			fmt.Fprintf(stderr, "raa: %v\n", err)
+			return 1
+		}
+		if err := registry.Register(res); err != nil {
+			fmt.Fprintf(stderr, "raa: %v\n", err)
+			return 1
+		}
+	}
+	// Persist what we actually serve, so grants have something to reference
+	// and stale rows disappear when a share is removed.
+	var records []store.ResourceRecord
+	for _, m := range registry.Manifests() {
+		records = append(records, store.ResourceRecord{
+			ID:         m.ID,
+			Kind:       m.Kind,
+			Visibility: string(m.Visibility),
+			Enabled:    true,
+		})
+	}
+	if err := n.Store.SyncResources(records); err != nil {
+		fmt.Fprintf(stderr, "raa: %v\n", err)
+		return 1
+	}
+
+	ag := &agent.Agent{Node: n, Registry: registry}
 
 	srv, err := transport.Listen(*listen, n.ID)
 	if err != nil {
@@ -172,12 +220,7 @@ func cmdServe(layout paths.Layout, args []string, stdout, stderr io.Writer) int 
 		if err := n.Audit(conn.Peer.NodeID.Raw(), n.ID.ID.Raw(), "peer.connect", "ok", `{"addr":"`+conn.RemoteAddr().String()+`"}`); err != nil {
 			fmt.Fprintf(stderr, "raa: audit: %v\n", err)
 		}
-		// The connection is kept open so the peer can follow up with a
-		// stream; closing it here would make the report a lie.
-		go func() {
-			<-ctx.Done()
-			conn.Close()
-		}()
+		go ag.HandleConn(ctx, conn)
 	}
 }
 
@@ -303,6 +346,195 @@ func cmdPair(layout paths.Layout, args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	fmt.Fprintf(stdout, "\npaired with %s (%s)\n", res.Peer.NodeID, res.Peer.Relation)
+	return 0
+}
+
+func cmdCall(layout paths.Layout, args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("call", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	addr := fs.String("addr", "", "peer address, host:port")
+	id := fs.String("resource", "", "resource id")
+	op := fs.String("op", "list", "operation")
+	payload := fs.String("args", "", "JSON arguments")
+	timeout := fs.Duration("timeout", 30*time.Second, "overall timeout")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *addr == "" || *id == "" {
+		fmt.Fprintln(stderr, "raa: call requires --addr and --resource")
+		return 2
+	}
+
+	n, err := node.Open(layout, node.Options{})
+	if err != nil {
+		fmt.Fprintf(stderr, "raa: %v\n", err)
+		return 1
+	}
+	defer n.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
+	defer cancel()
+
+	conn, err := transport.Dial(ctx, *addr, n.ID)
+	if err != nil {
+		fmt.Fprintf(stderr, "raa: %v\n", err)
+		return 1
+	}
+	defer conn.Close()
+
+	stream, err := conn.QUIC().OpenStreamSync(ctx)
+	if err != nil {
+		fmt.Fprintf(stderr, "raa: %v\n", err)
+		return 1
+	}
+	defer stream.Close()
+
+	open := &raav1.ResourceOpen{ResourceId: *id, Op: *op}
+	if *payload != "" {
+		open.Args = []byte(*payload)
+	}
+	if err := wire.WriteFrame(stream, open); err != nil {
+		fmt.Fprintf(stderr, "raa: %v\n", err)
+		return 1
+	}
+
+	var reply raav1.ResourceReply
+	if err := wire.ReadFrame(stream, &reply); err != nil {
+		fmt.Fprintf(stderr, "raa: %v\n", err)
+		return 1
+	}
+	if !reply.GetOk() {
+		fmt.Fprintf(stderr, "raa: denied: %s\n", reply.GetError())
+		return 1
+	}
+
+	for {
+		var frame raav1.ResourceFrame
+		if err := wire.ReadFrame(stream, &frame); err != nil {
+			fmt.Fprintf(stderr, "raa: read body: %v\n", err)
+			return 1
+		}
+		if frame.GetEnd() {
+			if msg := frame.GetError(); msg != "" {
+				fmt.Fprintf(stderr, "raa: %s\n", msg)
+				return 1
+			}
+			return 0
+		}
+		if _, err := stdout.Write(frame.GetData()); err != nil {
+			fmt.Fprintf(stderr, "raa: write output: %v\n", err)
+			return 1
+		}
+	}
+}
+
+// openStoreWithoutLock opens storage for a management command that may run
+// while the daemon holds the instance lock.
+//
+// SQLite serialises writers itself, and these commands only touch the
+// database, so taking the process-wide lock would only prevent useful work.
+// Once the local console exists, management will go through it instead.
+func openStoreWithoutLock(layout paths.Layout) (*identity.Identity, *store.Store, error) {
+	id, err := identity.Load(layout.DataRoot)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w\nhint: run `raa init` first", err)
+	}
+	db, err := store.Open(layout.DBFile)
+	if err != nil {
+		return nil, nil, err
+	}
+	return id, db, nil
+}
+
+func cmdPeers(layout paths.Layout, stdout, stderr io.Writer) int {
+	_, db, err := openStoreWithoutLock(layout)
+	if err != nil {
+		fmt.Fprintf(stderr, "raa: %v\n", err)
+		return 1
+	}
+	defer db.Close()
+
+	peers, err := db.ListPeers()
+	if err != nil {
+		fmt.Fprintf(stderr, "raa: %v\n", err)
+		return 1
+	}
+	if len(peers) == 0 {
+		fmt.Fprintln(stdout, "no peers")
+		return 0
+	}
+	for _, p := range peers {
+		label := p.Alias
+		if label == "" {
+			label = "-"
+		}
+		fmt.Fprintf(stdout, "%s  %-8s %s\n", p.NodeID, p.Relation, label)
+	}
+	return 0
+}
+
+func cmdGrant(layout paths.Layout, args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("grant", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	peerID := fs.String("peer", "", "peer node id")
+	resourceID := fs.String("resource", "", "resource id")
+	ttl := fs.Duration("ttl", 0, "grant lifetime (0 means it does not expire)")
+	revoke := fs.Bool("revoke", false, "remove the grant instead of adding it")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *peerID == "" || *resourceID == "" {
+		fmt.Fprintln(stderr, "raa: grant requires --peer and --resource")
+		return 2
+	}
+
+	id, db, err := openStoreWithoutLock(layout)
+	if err != nil {
+		fmt.Fprintf(stderr, "raa: %v\n", err)
+		return 1
+	}
+	defer db.Close()
+
+	peer, err := identity.ParseNodeID(*peerID)
+	if err != nil {
+		fmt.Fprintf(stderr, "raa: %v\n", err)
+		return 2
+	}
+	if _, err := db.GetPeer(peer); err != nil {
+		fmt.Fprintf(stderr, "raa: unknown peer %s\n", peer)
+		return 1
+	}
+
+	if *revoke {
+		if err := db.DeleteGrant(peer, *resourceID); err != nil {
+			fmt.Fprintf(stderr, "raa: %v\n", err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "revoked %s -> %s\n", *resourceID, peer)
+		return 0
+	}
+
+	var expires int64
+	if *ttl > 0 {
+		expires = time.Now().Add(*ttl).UnixMicro()
+	}
+	if err := db.UpsertGrant(store.Grant{
+		PeerID:     peer,
+		ResourceID: *resourceID,
+		ExpiresAt:  expires,
+		CreatedBy:  id.ID.Raw(),
+	}); err != nil {
+		fmt.Fprintf(stderr, "raa: %v\n", err)
+		return 1
+	}
+	_, _ = db.AppendAudit(store.AuditEntry{
+		Actor:  id.ID.Raw(),
+		Target: peer.Raw(),
+		Action: "grant.create",
+		Result: "ok",
+		Detail: fmt.Sprintf(`{"resource":%q}`, *resourceID),
+	})
+	fmt.Fprintf(stdout, "granted %s -> %s\n", *resourceID, peer)
 	return 0
 }
 

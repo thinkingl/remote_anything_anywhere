@@ -533,6 +533,195 @@ func (x *PairResult) GetReason() string {
 	return ""
 }
 
+// ResourceOpen asks to use one resource on the peer.
+type ResourceOpen struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ResourceId    string                 `protobuf:"bytes,1,opt,name=resource_id,json=resourceId,proto3" json:"resource_id,omitempty"`
+	Op            string                 `protobuf:"bytes,2,opt,name=op,proto3" json:"op,omitempty"`
+	Args          []byte                 `protobuf:"bytes,3,opt,name=args,proto3" json:"args,omitempty"` // JSON; interpreted by the resource
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ResourceOpen) Reset() {
+	*x = ResourceOpen{}
+	mi := &file_raa_v1_control_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResourceOpen) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResourceOpen) ProtoMessage() {}
+
+func (x *ResourceOpen) ProtoReflect() protoreflect.Message {
+	mi := &file_raa_v1_control_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResourceOpen.ProtoReflect.Descriptor instead.
+func (*ResourceOpen) Descriptor() ([]byte, []int) {
+	return file_raa_v1_control_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *ResourceOpen) GetResourceId() string {
+	if x != nil {
+		return x.ResourceId
+	}
+	return ""
+}
+
+func (x *ResourceOpen) GetOp() string {
+	if x != nil {
+		return x.Op
+	}
+	return ""
+}
+
+func (x *ResourceOpen) GetArgs() []byte {
+	if x != nil {
+		return x.Args
+	}
+	return nil
+}
+
+// ResourceReply is the outcome. body is only meaningful when ok is true.
+type ResourceReply struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Ok            bool                   `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
+	Body          []byte                 `protobuf:"bytes,2,opt,name=body,proto3" json:"body,omitempty"`
+	Error         string                 `protobuf:"bytes,3,opt,name=error,proto3" json:"error,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ResourceReply) Reset() {
+	*x = ResourceReply{}
+	mi := &file_raa_v1_control_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResourceReply) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResourceReply) ProtoMessage() {}
+
+func (x *ResourceReply) ProtoReflect() protoreflect.Message {
+	mi := &file_raa_v1_control_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResourceReply.ProtoReflect.Descriptor instead.
+func (*ResourceReply) Descriptor() ([]byte, []int) {
+	return file_raa_v1_control_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *ResourceReply) GetOk() bool {
+	if x != nil {
+		return x.Ok
+	}
+	return false
+}
+
+func (x *ResourceReply) GetBody() []byte {
+	if x != nil {
+		return x.Body
+	}
+	return nil
+}
+
+func (x *ResourceReply) GetError() string {
+	if x != nil {
+		return x.Error
+	}
+	return ""
+}
+
+// ResourceFrame carries a result after the initial ResourceReply: zero or
+// more data frames, then exactly one final frame.
+//
+// Streaming is framed rather than length-prefixed once, because an error can
+// happen after the first byte has already been produced (a directory read that
+// fails halfway), and the peer must be told instead of seeing a silent
+// truncation.
+type ResourceFrame struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	End           bool                   `protobuf:"varint,1,opt,name=end,proto3" json:"end,omitempty"`
+	Data          []byte                 `protobuf:"bytes,2,opt,name=data,proto3" json:"data,omitempty"`
+	Error         string                 `protobuf:"bytes,3,opt,name=error,proto3" json:"error,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ResourceFrame) Reset() {
+	*x = ResourceFrame{}
+	mi := &file_raa_v1_control_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResourceFrame) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResourceFrame) ProtoMessage() {}
+
+func (x *ResourceFrame) ProtoReflect() protoreflect.Message {
+	mi := &file_raa_v1_control_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResourceFrame.ProtoReflect.Descriptor instead.
+func (*ResourceFrame) Descriptor() ([]byte, []int) {
+	return file_raa_v1_control_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *ResourceFrame) GetEnd() bool {
+	if x != nil {
+		return x.End
+	}
+	return false
+}
+
+func (x *ResourceFrame) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+func (x *ResourceFrame) GetError() string {
+	if x != nil {
+		return x.Error
+	}
+	return ""
+}
+
 var File_raa_v1_control_proto protoreflect.FileDescriptor
 
 const file_raa_v1_control_proto_rawDesc = "" +
@@ -578,7 +767,20 @@ const file_raa_v1_control_proto_rawDesc = "" +
 	"\n" +
 	"PairResult\x12\x0e\n" +
 	"\x02ok\x18\x01 \x01(\bR\x02ok\x12\x16\n" +
-	"\x06reason\x18\x02 \x01(\tR\x06reasonBDZBgithub.com/thinkingl/remote_anything_anywhere/internal/proto/raav1b\x06proto3"
+	"\x06reason\x18\x02 \x01(\tR\x06reason\"S\n" +
+	"\fResourceOpen\x12\x1f\n" +
+	"\vresource_id\x18\x01 \x01(\tR\n" +
+	"resourceId\x12\x0e\n" +
+	"\x02op\x18\x02 \x01(\tR\x02op\x12\x12\n" +
+	"\x04args\x18\x03 \x01(\fR\x04args\"I\n" +
+	"\rResourceReply\x12\x0e\n" +
+	"\x02ok\x18\x01 \x01(\bR\x02ok\x12\x12\n" +
+	"\x04body\x18\x02 \x01(\fR\x04body\x12\x14\n" +
+	"\x05error\x18\x03 \x01(\tR\x05error\"K\n" +
+	"\rResourceFrame\x12\x10\n" +
+	"\x03end\x18\x01 \x01(\bR\x03end\x12\x12\n" +
+	"\x04data\x18\x02 \x01(\fR\x04data\x12\x14\n" +
+	"\x05error\x18\x03 \x01(\tR\x05errorBDZBgithub.com/thinkingl/remote_anything_anywhere/internal/proto/raav1b\x06proto3"
 
 var (
 	file_raa_v1_control_proto_rawDescOnce sync.Once
@@ -592,16 +794,19 @@ func file_raa_v1_control_proto_rawDescGZIP() []byte {
 	return file_raa_v1_control_proto_rawDescData
 }
 
-var file_raa_v1_control_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
+var file_raa_v1_control_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
 var file_raa_v1_control_proto_goTypes = []any{
-	(*Hello)(nil),       // 0: raa.v1.Hello
-	(*HelloAck)(nil),    // 1: raa.v1.HelloAck
-	(*Reject)(nil),      // 2: raa.v1.Reject
-	(*Invite)(nil),      // 3: raa.v1.Invite
-	(*PairRequest)(nil), // 4: raa.v1.PairRequest
-	(*PairAccept)(nil),  // 5: raa.v1.PairAccept
-	(*PairConfirm)(nil), // 6: raa.v1.PairConfirm
-	(*PairResult)(nil),  // 7: raa.v1.PairResult
+	(*Hello)(nil),         // 0: raa.v1.Hello
+	(*HelloAck)(nil),      // 1: raa.v1.HelloAck
+	(*Reject)(nil),        // 2: raa.v1.Reject
+	(*Invite)(nil),        // 3: raa.v1.Invite
+	(*PairRequest)(nil),   // 4: raa.v1.PairRequest
+	(*PairAccept)(nil),    // 5: raa.v1.PairAccept
+	(*PairConfirm)(nil),   // 6: raa.v1.PairConfirm
+	(*PairResult)(nil),    // 7: raa.v1.PairResult
+	(*ResourceOpen)(nil),  // 8: raa.v1.ResourceOpen
+	(*ResourceReply)(nil), // 9: raa.v1.ResourceReply
+	(*ResourceFrame)(nil), // 10: raa.v1.ResourceFrame
 }
 var file_raa_v1_control_proto_depIdxs = []int32{
 	0, // [0:0] is the sub-list for method output_type
@@ -622,7 +827,7 @@ func file_raa_v1_control_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_raa_v1_control_proto_rawDesc), len(file_raa_v1_control_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   8,
+			NumMessages:   11,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
