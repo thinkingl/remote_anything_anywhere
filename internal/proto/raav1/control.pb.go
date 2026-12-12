@@ -535,10 +535,14 @@ func (x *PairResult) GetReason() string {
 
 // ResourceOpen asks to use one resource on the peer.
 type ResourceOpen struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	ResourceId    string                 `protobuf:"bytes,1,opt,name=resource_id,json=resourceId,proto3" json:"resource_id,omitempty"`
-	Op            string                 `protobuf:"bytes,2,opt,name=op,proto3" json:"op,omitempty"`
-	Args          []byte                 `protobuf:"bytes,3,opt,name=args,proto3" json:"args,omitempty"` // JSON; interpreted by the resource
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	ResourceId string                 `protobuf:"bytes,1,opt,name=resource_id,json=resourceId,proto3" json:"resource_id,omitempty"`
+	Op         string                 `protobuf:"bytes,2,opt,name=op,proto3" json:"op,omitempty"`
+	Args       []byte                 `protobuf:"bytes,3,opt,name=args,proto3" json:"args,omitempty"` // JSON; interpreted by the resource
+	// raw switches the stream from framed results to opaque bytes after the
+	// reply. TCP forwarding needs it: a proxied connection is a byte stream,
+	// not a series of result frames.
+	Raw           bool `protobuf:"varint,4,opt,name=raw,proto3" json:"raw,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -592,6 +596,13 @@ func (x *ResourceOpen) GetArgs() []byte {
 		return x.Args
 	}
 	return nil
+}
+
+func (x *ResourceOpen) GetRaw() bool {
+	if x != nil {
+		return x.Raw
+	}
+	return false
 }
 
 // ResourceReply is the outcome. body is only meaningful when ok is true.
@@ -1285,12 +1296,13 @@ const file_raa_v1_control_proto_rawDesc = "" +
 	"\n" +
 	"PairResult\x12\x0e\n" +
 	"\x02ok\x18\x01 \x01(\bR\x02ok\x12\x16\n" +
-	"\x06reason\x18\x02 \x01(\tR\x06reason\"S\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reason\"e\n" +
 	"\fResourceOpen\x12\x1f\n" +
 	"\vresource_id\x18\x01 \x01(\tR\n" +
 	"resourceId\x12\x0e\n" +
 	"\x02op\x18\x02 \x01(\tR\x02op\x12\x12\n" +
-	"\x04args\x18\x03 \x01(\fR\x04args\"I\n" +
+	"\x04args\x18\x03 \x01(\fR\x04args\x12\x10\n" +
+	"\x03raw\x18\x04 \x01(\bR\x03raw\"I\n" +
 	"\rResourceReply\x12\x0e\n" +
 	"\x02ok\x18\x01 \x01(\bR\x02ok\x12\x12\n" +
 	"\x04body\x18\x02 \x01(\fR\x04body\x12\x14\n" +

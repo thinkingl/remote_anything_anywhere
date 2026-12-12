@@ -81,6 +81,11 @@ message ResourceOpen {
   string resource_id = 1;
   string op = 2;
   bytes args = 3; // JSON; interpreted by the resource
+
+  // raw switches the stream from framed results to opaque bytes after the
+  // reply. TCP forwarding needs it: a proxied connection is a byte stream,
+  // not a series of result frames.
+  bool raw = 4;
 }
 
 // ResourceReply is the outcome. body is only meaningful when ok is true.

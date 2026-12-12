@@ -161,6 +161,21 @@ func (a *Agent) handleStream(ctx context.Context, link transport.Link, stream tr
 		return
 	}
 
+	if open.GetRaw() {
+		// Raw resources own the stream until they are done; there is no
+		// result frame, because a proxied connection has no message boundary.
+		sess.In = stream
+		sess.Out = stream
+		err = res.Serve(ctx, sess)
+		if err != nil {
+			a.record(peerID, open.GetResourceId(), "error", err.Error())
+		} else {
+			a.record(peerID, open.GetResourceId(), "ok", open.GetOp())
+		}
+		return
+	}
+
+	sess.In = stream
 	sess.Out = &frameWriter{w: stream}
 	err = res.Serve(ctx, sess)
 	end := &raav1.ResourceFrame{End: true}

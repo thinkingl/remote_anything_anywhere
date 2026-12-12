@@ -55,6 +55,7 @@ Commands:
   call --via <relay>  same, but falls back to a relay when the direct path fails
   sync --addr <addr>  exchange cluster membership with a peer
   punch --via <addr>  attempt a direct connection to a NATed peer
+  forward --peer <id> expose a peer's tunnelled TCP port locally (e.g. SSH)
   peers               list remembered peers
   grant --peer <id>   grant a peer access to a resource (use --revoke to remove)
   version             print the version
@@ -136,6 +137,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return cmdSync(layout, cmdArgs, stdout, stderr)
 	case "punch":
 		return cmdPunch(layout, cmdArgs, stdout, stderr)
+	case "forward":
+		return cmdForward(layout, cmdArgs, stdout, stderr)
 	case "peers":
 		return cmdPeers(layout, stdout, stderr)
 	case "grant":
@@ -194,6 +197,8 @@ func cmdServe(layout paths.Layout, cfg *config.Config, args []string, stdout, st
 	shareVis := fs.String("share-visibility", "granted", "who may see the resource: peers, granted or hidden")
 	consoleAddr := fs.String("console", "", "local console address (default 127.0.0.1:7421)")
 	relayAddr := fs.String("relay", "", "relay node address; pre-establish relayed links to known peers")
+	forward := fs.String("forward", "", "local host:port to expose as a tunnel (e.g. 127.0.0.1:22)")
+	forwardID := fs.String("forward-id", "ssh", "resource id for --forward")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -262,6 +267,18 @@ func cmdServe(layout paths.Layout, cfg *config.Config, args []string, stdout, st
 			return 1
 		}
 	}
+	if *forward != "" {
+		tun, err := resource.NewTunnel(*forwardID, "Tunnel to "+*forward, *forward, resource.Visibility(*shareVis))
+		if err != nil {
+			fmt.Fprintf(stderr, "raa: %v\n", err)
+			return 1
+		}
+		if err := registry.Register(tun); err != nil {
+			fmt.Fprintf(stderr, "raa: %v\n", err)
+			return 1
+		}
+	}
+
 	// Persist what we actually serve, so grants have something to reference
 	// and stale rows disappear when a share is removed.
 	var records []store.ResourceRecord
@@ -978,6 +995,110 @@ func cmdPunch(layout paths.Layout, args []string, stdout, stderr io.Writer) int 
 	}
 	fmt.Fprintf(stdout, "echo ok over the punched path (%s)\n", res.Link.Mode())
 	return 0
+}
+
+func cmdForward(layout paths.Layout, args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("forward", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	peer := fs.String("peer", "", "target node id")
+	via := fs.String("via", "", "relay address; empty means direct")
+	addr := fs.String("addr", "", "direct peer address")
+	local := fs.String("local", "127.0.0.1:2222", "local address to listen on")
+	resourceID := fs.String("resource", "ssh", "tunnel resource id on the peer")
+	mode := fs.String("transport", "auto", "quic, tcp or auto (direct only)")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *peer == "" {
+		fmt.Fprintln(stderr, "raa: forward requires --peer")
+		return 2
+	}
+	target, err := identity.ParseNodeID(*peer)
+	if err != nil {
+		fmt.Fprintf(stderr, "raa: %v\n", err)
+		return 2
+	}
+
+	n, err := node.Open(layout, node.Options{})
+	if err != nil {
+		fmt.Fprintf(stderr, "raa: %v\n", err)
+		return 1
+	}
+	defer n.Close()
+
+	ln, err := net.Listen("tcp", *local)
+	if err != nil {
+		fmt.Fprintf(stderr, "raa: listen %s: %v\n", *local, err)
+		return 1
+	}
+	defer ln.Close()
+
+	fmt.Fprintf(stdout, "forwarding %s -> peer %s resource %q\n", *local, target, *resourceID)
+	fmt.Fprintf(stdout, "now run: ssh -p %s <user>@127.0.0.1\n", strings.Split(*local, ":")[len(strings.Split(*local, ":"))-1])
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	for {
+		conn, err := ln.Accept()
+		if err != nil {
+			if ctx.Err() != nil {
+				return 0
+			}
+			fmt.Fprintf(stderr, "raa: accept: %v\n", err)
+			continue
+		}
+		go func(c net.Conn) {
+			defer c.Close()
+			if err := forwardConn(ctx, n, target, *via, *addr, transport.Mode(*mode), *resourceID, c); err != nil {
+				fmt.Fprintf(stderr, "raa: forward: %v\n", err)
+			}
+		}(conn)
+	}
+}
+
+// forwardConn carries one local connection to the peer's tunnel resource.
+func forwardConn(ctx context.Context, n *node.Node, target identity.NodeID, via, addr string, mode transport.Mode, resourceID string, c net.Conn) error {
+	var link transport.Link
+	var err error
+	if via != "" {
+		link, err = transport.DialRelay(ctx, via, n.ID, target)
+	} else {
+		link, err = transport.DialWithRetryMode(ctx, addr, n.ID, mode, 2)
+	}
+	if err != nil {
+		return err
+	}
+	defer link.Close()
+
+	stream, err := link.OpenStream(ctx)
+	if err != nil {
+		return err
+	}
+	defer stream.Close()
+
+	if err := wire.WriteFrame(stream, &raav1.StreamOpen{
+		Kind: &raav1.StreamOpen_Resource{Resource: &raav1.ResourceOpen{
+			ResourceId: resourceID,
+			Op:         "connect",
+			Raw:        true,
+		}},
+	}); err != nil {
+		return err
+	}
+	var reply raav1.ResourceReply
+	if err := wire.ReadFrame(stream, &reply); err != nil {
+		return err
+	}
+	if !reply.GetOk() {
+		return fmt.Errorf("%s", reply.GetError())
+	}
+
+	done := make(chan struct{}, 2)
+	go func() { _, _ = io.Copy(stream, c); done <- struct{}{} }()
+	go func() { _, _ = io.Copy(c, stream); done <- struct{}{} }()
+	<-done
+	return nil
 }
 
 // promptConfirm shows the pairing code and asks a human whether it matches.

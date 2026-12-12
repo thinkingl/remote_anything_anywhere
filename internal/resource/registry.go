@@ -36,7 +36,11 @@ type Session struct {
 	ResourceID string
 	Operation  string
 	Args       []byte
-	Out        io.Writer
+	// In and Out are the peer's byte stream. Framed resources read only the
+	// request and write framed results; raw resources (TCP forwarding) use
+	// both sides as an opaque pipe.
+	In  io.Reader
+	Out io.Writer
 }
 
 // Resource is one capability a node offers.

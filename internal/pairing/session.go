@@ -12,6 +12,7 @@ import (
 	"github.com/thinkingl/remote_anything_anywhere/internal/cluster"
 
 	"github.com/thinkingl/remote_anything_anywhere/internal/identity"
+	"github.com/thinkingl/remote_anything_anywhere/internal/peersync"
 	raav1 "github.com/thinkingl/remote_anything_anywhere/internal/proto/raav1"
 	"github.com/thinkingl/remote_anything_anywhere/internal/store"
 	"github.com/thinkingl/remote_anything_anywhere/internal/transport"
@@ -315,7 +316,10 @@ func receiveClusterLog(cfg Config, r interface{ Read([]byte) (int, error) }) err
 	if err := cfg.Store.SetState(store.StateClusterID, events[0].ClusterID); err != nil {
 		return err
 	}
-	return nil
+	// Record every member, not just the inviter: without the full set this
+	// node cannot pre-establish relay links to the members it has never
+	// connected to, and would be unreachable to them.
+	return peersync.RecordMembers(cfg.Store, events[0].ClusterID, members, cfg.ID.ID)
 }
 
 func toProtoEvent(e store.ClusterEvent) *raav1.ClusterEvent {
