@@ -1,13 +1,11 @@
-GO      ?= go
-VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
-LDFLAGS := -s -w -X main.version=$(VERSION)
+GO ?= go
 
-.PHONY: all build test vet fmt proto web clean
+# The version rule lives in scripts/build.sh so that a plain `go build` on a
+# deployment host produces the same stamp as `make build` here.
+build:
+	./scripts/build.sh bin/raa
 
 all: build
-
-build:
-	$(GO) build -trimpath -ldflags '$(LDFLAGS)' -o bin/raa ./cmd/raa
 
 test:
 	$(GO) test ./...

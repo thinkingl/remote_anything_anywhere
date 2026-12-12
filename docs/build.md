@@ -16,15 +16,31 @@ git clone https://github.com/thinkingl/remote_anything_anywhere
 cd remote_anything_anywhere
 
 # 本机
-go build -trimpath -ldflags '-s -w' -o raa ./cmd/raa
+./scripts/build.sh
 
 # 交叉编译
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags '-s -w' -o raa-linux-amd64 ./cmd/raa
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags '-s -w' -o raa-linux-arm64 ./cmd/raa
-CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -trimpath -ldflags '-s -w' -o raa-linux-armv7 ./cmd/raa
+GOOS=linux GOARCH=amd64 ./scripts/build.sh raa-linux-amd64
+GOOS=linux GOARCH=arm64 ./scripts/build.sh raa-linux-arm64
+GOOS=linux GOARCH=arm   GOARM=7 ./scripts/build.sh raa-linux-armv7
 ```
 
-或直接 `make build`。
+`make build` 等价于 `./scripts/build.sh bin/raa`。
+
+### 版本号
+
+构建脚本把版本注入二进制，格式是：
+
+```
+<分支名>_<最后提交时间>_<commit 短哈希>
+main_20261213-0047_eea0f683
+```
+
+- 分支名里的 `/` 换成 `-`
+- 提交时间取 `git log -1` 的提交时间，格式 `YYYYMMDD-HHMM`
+- 哈希取 8 位，够任何 git 命令解析，又不至于难读
+- 工作区有未提交改动时追加 `-dirty`——版本与源码对不上，比没有版本更糟
+
+脚本是唯一的版本来源，所以在部署机上直接跑 `./scripts/build.sh` 和在开发机上 `make build` 得到的戳一致。需要手工指定时用 `VERSION=...`。
 
 ## 网络受限时
 
