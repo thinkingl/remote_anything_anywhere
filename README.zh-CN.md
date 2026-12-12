@@ -142,6 +142,7 @@ make build                        # 或 go build ./cmd/raa
 ## 文档
 
 - [需求文档（中文，主文档）](./docs/requirements.zh-CN.md)
+- [从源码构建](./docs/build.md)
 - [Requirements (English)](./docs/requirements.md)
 - [架构设计](./docs/design.zh-CN.md)
 - [通过隧道远程控制](./docs/ssh-channel.md)

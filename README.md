@@ -142,6 +142,7 @@ Open `http://127.0.0.1:7421` for the local console.
 ## Documentation
 
 - [Requirements (English)](./docs/requirements.md)
+- [Build from source (Chinese)](./docs/build.md)
 - [需求文档（中文，主文档）](./docs/requirements.zh-CN.md)
 - [Architecture design (Chinese; translation pending)](./docs/design.zh-CN.md)
 - [Remote control over the tunnel (Chinese)](./docs/ssh-channel.md)
