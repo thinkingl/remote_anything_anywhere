@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"os"
 	"sync"
 	"time"
 
@@ -31,6 +33,55 @@ type Agent struct {
 
 	// Now is injected for tests; nil means time.Now.
 	Now func() time.Time
+
+	// punch tracks where each peer appears to come from, so two NATed nodes
+	// can find each other through this one.
+	punch punchRegistry
+}
+
+// punchRegistry remembers the address each node connects from.
+//
+// It only ever holds addresses the signaler observed itself, never strings a
+// peer supplied: a peer could otherwise lie about where it is.
+type punchRegistry struct {
+	mu      sync.Mutex
+	addrs   map[string]net.Addr
+	waiters map[string][]chan net.Addr
+}
+
+func (r *punchRegistry) register(id string, addr net.Addr) {
+	r.mu.Lock()
+	if r.addrs == nil {
+		r.addrs = map[string]net.Addr{}
+	}
+	r.addrs[id] = addr
+	waiters := r.waiters[id]
+	delete(r.waiters, id)
+	r.mu.Unlock()
+	for _, ch := range waiters {
+		select {
+		case ch <- addr:
+		default:
+		}
+	}
+}
+
+func (r *punchRegistry) lookup(id string) (net.Addr, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	addr, ok := r.addrs[id]
+	return addr, ok
+}
+
+func (r *punchRegistry) wait(id string) chan net.Addr {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.waiters == nil {
+		r.waiters = map[string][]chan net.Addr{}
+	}
+	ch := make(chan net.Addr, 1)
+	r.waiters[id] = append(r.waiters[id], ch)
+	return ch
 }
 
 func (a *Agent) now() time.Time {
@@ -50,7 +101,6 @@ func (a *Agent) HandleLink(ctx context.Context, link transport.Link) {
 	var wg sync.WaitGroup
 	defer wg.Wait()
 
-	peerID := link.PeerInfo().NodeID
 	for {
 		stream, err := link.AcceptStream(ctx)
 		if err != nil {
@@ -59,13 +109,14 @@ func (a *Agent) HandleLink(ctx context.Context, link transport.Link) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			a.handleStream(ctx, peerID, stream)
+			a.handleStream(ctx, link, stream)
 		}()
 	}
 }
 
-func (a *Agent) handleStream(ctx context.Context, peerID identity.NodeID, stream transport.Stream) {
+func (a *Agent) handleStream(ctx context.Context, link transport.Link, stream transport.Stream) {
 	defer stream.Close()
+	peerID := link.PeerInfo().NodeID
 
 	var opener raav1.StreamOpen
 	if err := wire.ReadFrame(stream, &opener); err != nil {
@@ -74,6 +125,10 @@ func (a *Agent) handleStream(ctx context.Context, peerID identity.NodeID, stream
 
 	if req := opener.GetClusterSync(); req != nil {
 		a.handleClusterSync(ctx, stream, req)
+		return
+	}
+	if req := opener.GetPunch(); req != nil {
+		a.handlePunch(ctx, link, stream, req)
 		return
 	}
 	open := opener.GetResource()
@@ -103,6 +158,36 @@ func (a *Agent) handleStream(ctx context.Context, peerID identity.NodeID, stream
 	}
 	_ = wire.WriteFrame(stream, end)
 }
+
+// handlePunch answers a hole-punching lookup with the address this node sees
+// for the requested peer.
+//
+// The lookup blocks until the target registers, because the point is for two
+// nodes to learn each other's address at roughly the same moment: that is what
+// makes the simultaneous dial work.
+func (a *Agent) handlePunch(ctx context.Context, link transport.Link, stream transport.Stream, req *raav1.PunchRegister) {
+	self := link.PeerInfo().NodeID.Raw()
+	if os.Getenv("RAA_DEBUG") != "" {
+		fmt.Fprintf(os.Stderr, "punch register: %s seen at %s (target %s)\n", self, link.RemoteAddr(), req.GetTargetId())
+	}
+	a.punch.register(self, link.RemoteAddr())
+
+	target := req.GetTargetId()
+	addr, ok := a.punch.lookup(target)
+	if !ok {
+		select {
+		case addr = <-a.punch.wait(target):
+		case <-time.After(punchLookupTimeout):
+			_ = wire.WriteFrame(stream, &raav1.PunchPeer{})
+			return
+		case <-ctx.Done():
+			return
+		}
+	}
+	_ = wire.WriteFrame(stream, &raav1.PunchPeer{Address: addr.String()})
+}
+
+const punchLookupTimeout = 30 * time.Second
 
 // handleClusterSync merges the peer's membership log and answers with ours.
 //

@@ -129,7 +129,19 @@ message StreamOpen {
   oneof kind {
     ResourceOpen resource = 1;
     ClusterSyncRequest cluster_sync = 2;
+    PunchRegister punch = 3;
   }
+}
+
+// PunchRegister asks a publicly reachable node to tell us the address it sees
+// for the target peer, so both sides can attempt a simultaneous connection.
+message PunchRegister {
+  string target_id = 1;
+}
+
+// PunchPeer is the answer: the address the signaler observed for the peer.
+message PunchPeer {
+  string address = 1;
 }
 
 // ClusterSyncRequest carries the sender's membership log; the responder answers

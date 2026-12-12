@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/ed25519"
 	"errors"
-	"fmt"
 	"net"
 	"time"
 
@@ -43,6 +42,11 @@ type Conn struct {
 	q    *quic.Conn
 	Peer Peer
 	id   *identity.Identity
+
+	// endpoint is set when this connection owns the socket it runs on, which
+	// is the case for a self-contained Dial. Accepted connections share their
+	// server's endpoint and must not close it.
+	endpoint *Endpoint
 }
 
 // PeerInfo implements Link.
@@ -60,8 +64,15 @@ func (c *Conn) Mode() string { return string(ModeQUIC) }
 // QUIC exposes the underlying connection for callers that need datagrams.
 func (c *Conn) QUIC() *quic.Conn { return c.q }
 
-// Close tears the connection down.
-func (c *Conn) Close() error { return c.q.CloseWithError(0, "") }
+// Close tears the connection down, and its socket if it owns one.
+func (c *Conn) Close() error {
+	err := c.q.CloseWithError(0, "")
+	if c.endpoint != nil {
+		err = errors.Join(err, c.endpoint.Close())
+		c.endpoint = nil
+	}
+	return err
+}
 
 // LocalAddr reports the local endpoint.
 func (c *Conn) LocalAddr() net.Addr { return c.q.LocalAddr() }
@@ -74,29 +85,41 @@ type Server struct {
 	ln *quic.Listener
 	id *identity.Identity
 
+	// endpoint is non-nil when the server created its own socket.
+	endpoint *Endpoint
+
 	// OnReject observes handshakes that failed. It must not log peer-supplied
 	// data at info level: those are attacker-controlled strings.
 	OnReject func(error)
 }
 
-// Listen starts a QUIC listener on addr ("host:port", ":0" for ephemeral).
+// Listen starts a QUIC listener on addr, owning a fresh socket.
 func Listen(addr string, id *identity.Identity) (*Server, error) {
-	tlsConf, err := serverTLS(id)
+	ep, err := NewEndpoint(addr, id)
 	if err != nil {
 		return nil, err
 	}
-	ln, err := quic.ListenAddr(addr, tlsConf, defaultQUICConfig())
+	srv, err := ep.Listen()
 	if err != nil {
-		return nil, fmt.Errorf("transport: listen on %s: %w", addr, err)
+		ep.Close()
+		return nil, err
 	}
-	return &Server{ln: ln, id: id}, nil
+	srv.endpoint = ep
+	return srv, nil
 }
 
 // Addr returns the bound address, which resolves ":0" to a real port.
 func (s *Server) Addr() net.Addr { return s.ln.Addr() }
 
-// Close stops accepting.
-func (s *Server) Close() error { return s.ln.Close() }
+// Close stops accepting and releases the socket if the server owns it.
+func (s *Server) Close() error {
+	err := s.ln.Close()
+	if s.endpoint != nil {
+		err = errors.Join(err, s.endpoint.Close())
+		s.endpoint = nil
+	}
+	return err
+}
 
 // Accept waits for the next connection that completes the identity handshake.
 func (s *Server) Accept(ctx context.Context) (Link, error) {
@@ -140,32 +163,17 @@ func (s *Server) reject(err error) {
 // 0-RTT is deliberately not used: it would reuse a previous session key and
 // give up forward secrecy for the first flight (design decision A19).
 func Dial(ctx context.Context, addr string, id *identity.Identity) (Link, error) {
-	tlsConf, err := clientTLS(id)
+	ep, err := NewEndpoint("0.0.0.0:0", id)
 	if err != nil {
 		return nil, err
 	}
-	qc, err := quic.DialAddr(ctx, addr, tlsConf, defaultQUICConfig())
+	conn, err := ep.Dial(ctx, addr, id)
 	if err != nil {
-		return nil, fmt.Errorf("transport: dial %s: %w", addr, err)
-	}
-	peerPub, err := peerKey(qc.ConnectionState().TLS)
-	if err != nil {
-		_ = qc.CloseWithError(1, "no identity")
+		ep.Close()
 		return nil, err
 	}
-	stream, err := qc.OpenStreamSync(ctx)
-	if err != nil {
-		_ = qc.CloseWithError(1, "no control stream")
-		return nil, fmt.Errorf("transport: open control stream: %w", err)
-	}
-	peer, err := clientHandshake(stream, peerPub, id)
-	_ = stream.Close()
-	if err != nil {
-		_ = qc.CloseWithError(1, "handshake failed")
-		return nil, err
-	}
-	peer.Addr = qc.RemoteAddr()
-	return &Conn{q: qc, Peer: peer, id: id}, nil
+	conn.endpoint = ep
+	return conn, nil
 }
 
 // DialMode connects using the requested transport.

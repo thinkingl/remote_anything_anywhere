@@ -25,6 +25,7 @@ import (
 	"github.com/thinkingl/remote_anything_anywhere/internal/paths"
 	"github.com/thinkingl/remote_anything_anywhere/internal/peersync"
 	raav1 "github.com/thinkingl/remote_anything_anywhere/internal/proto/raav1"
+	"github.com/thinkingl/remote_anything_anywhere/internal/punch"
 	"github.com/thinkingl/remote_anything_anywhere/internal/resource"
 	"github.com/thinkingl/remote_anything_anywhere/internal/store"
 	"github.com/thinkingl/remote_anything_anywhere/internal/transport"
@@ -52,6 +53,7 @@ Commands:
   pair --code <code>  join using an invite and compare the confirmation code
   call --addr <addr>  invoke a resource on a peer (requires a grant, or same cluster)
   sync --addr <addr>  exchange cluster membership with a peer
+  punch --via <addr>  attempt a direct connection to a NATed peer
   peers               list remembered peers
   grant --peer <id>   grant a peer access to a resource (use --revoke to remove)
   version             print the version
@@ -131,6 +133,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return cmdCall(layout, cmdArgs, stdout, stderr)
 	case "sync":
 		return cmdSync(layout, cmdArgs, stdout, stderr)
+	case "punch":
+		return cmdPunch(layout, cmdArgs, stdout, stderr)
 	case "peers":
 		return cmdPeers(layout, stdout, stderr)
 	case "grant":
@@ -802,6 +806,61 @@ func cmdGrant(layout paths.Layout, args []string, stdout, stderr io.Writer) int 
 		Detail: fmt.Sprintf(`{"resource":%q}`, *resourceID),
 	})
 	fmt.Fprintf(stdout, "granted %s -> %s\n", *resourceID, peer)
+	return 0
+}
+
+func cmdPunch(layout paths.Layout, args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("punch", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	via := fs.String("via", "", "signaler address, host:port")
+	peer := fs.String("peer", "", "target node id")
+	listen := fs.String("listen", "0.0.0.0:0", "local UDP address to punch from")
+	timeout := fs.Duration("timeout", 45*time.Second, "overall timeout")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *via == "" || *peer == "" {
+		fmt.Fprintln(stderr, "raa: punch requires --via and --peer")
+		return 2
+	}
+
+	target, err := identity.ParseNodeID(*peer)
+	if err != nil {
+		fmt.Fprintf(stderr, "raa: %v\n", err)
+		return 2
+	}
+
+	n, err := node.Open(layout, node.Options{})
+	if err != nil {
+		fmt.Fprintf(stderr, "raa: %v\n", err)
+		return 1
+	}
+	defer n.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
+	defer cancel()
+
+	fmt.Fprintf(stdout, "punching towards %s via %s (local %s)\n", target, *via, *listen)
+	res, err := punch.Run(ctx, punch.Config{
+		ID:           n.ID,
+		SignalerAddr: *via,
+		Target:       target,
+		ListenAddr:   *listen,
+		Timeout:      *timeout,
+	})
+	if err != nil {
+		fmt.Fprintf(stderr, "raa: %v\n", err)
+		return 1
+	}
+	defer res.Link.Close()
+
+	fmt.Fprintf(stdout, "direct path established: %s -> %s\n", res.LocalAddr, res.PeerAddr)
+
+	if err := punch.Echo(ctx, res.Link, []byte("ping")); err != nil {
+		fmt.Fprintf(stderr, "raa: %v\n", err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "echo ok over the punched path (%s)\n", res.Link.Mode())
 	return 0
 }
 
