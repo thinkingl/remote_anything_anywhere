@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -1047,6 +1048,16 @@ func cmdForward(layout paths.Layout, args []string, stdout, stderr io.Writer) in
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	// One link per peer, reused by every local connection: the inner QUIC
+	// connection multiplexes streams, so reconnecting per connection was both
+	// wasteful and the reason a second concurrent forward failed.
+	cache := &linkCache{dial: func(ctx context.Context) (transport.Link, error) {
+		if *via != "" {
+			return transport.DialRelay(ctx, *via, n.ID, target)
+		}
+		return transport.DialWithRetryMode(ctx, *addr, n.ID, transport.Mode(*mode), 2)
+	}}
+
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
@@ -1058,31 +1069,72 @@ func cmdForward(layout paths.Layout, args []string, stdout, stderr io.Writer) in
 		}
 		go func(c net.Conn) {
 			defer c.Close()
-			if err := forwardConn(ctx, n, target, *via, *addr, transport.Mode(*mode), *resourceID, c); err != nil {
+			if err := forwardConn(ctx, cache, *resourceID, c); err != nil {
 				fmt.Fprintf(stderr, "raa: forward: %v\n", err)
 			}
 		}(conn)
 	}
 }
 
-// forwardConn carries one local connection to the peer's tunnel resource.
-func forwardConn(ctx context.Context, n *node.Node, target identity.NodeID, via, addr string, mode transport.Mode, resourceID string, c net.Conn) error {
-	var link transport.Link
-	var err error
-	if via != "" {
-		link, err = transport.DialRelay(ctx, via, n.ID, target)
-	} else {
-		link, err = transport.DialWithRetryMode(ctx, addr, n.ID, mode, 2)
-	}
-	if err != nil {
-		return err
-	}
-	defer link.Close()
+// linkCache keeps one link per peer alive and hands it to every connection.
+type linkCache struct {
+	mu   sync.Mutex
+	link transport.Link
+	dial func(context.Context) (transport.Link, error)
+}
 
-	stream, err := link.OpenStream(ctx)
-	if err != nil {
-		return err
+// get returns the cached link, dialling one if needed.
+//
+// Dialling happens under the lock on purpose: two connections arriving at once
+// must not each open a link, because the serving side only keeps a limited
+// number of them waiting.
+func (c *linkCache) get(ctx context.Context) (transport.Link, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.link != nil {
+		return c.link, nil
 	}
+	link, err := c.dial(ctx)
+	if err != nil {
+		return nil, err
+	}
+	c.link = link
+	return link, nil
+}
+
+// drop closes link if it is the cached one, so the next caller redials.
+func (c *linkCache) drop(link transport.Link) {
+	c.mu.Lock()
+	if c.link == link {
+		c.link = nil
+	}
+	c.mu.Unlock()
+	link.Close()
+}
+
+// forwardConn carries one local connection over the shared link.
+func forwardConn(ctx context.Context, cache *linkCache, resourceID string, c net.Conn) error {
+	var lastErr error
+	for attempt := 0; attempt < 2; attempt++ {
+		link, err := cache.get(ctx)
+		if err != nil {
+			return err
+		}
+		stream, err := link.OpenStream(ctx)
+		if err != nil {
+			// The cached link is dead; drop it and dial once more.
+			cache.drop(link)
+			lastErr = err
+			continue
+		}
+		return proxyStream(stream, c, resourceID)
+	}
+	return fmt.Errorf("no usable link: %w", lastErr)
+}
+
+// proxyStream runs the tunnel handshake on stream and then copies bytes both
+// ways until either side closes.
+func proxyStream(stream transport.Stream, c net.Conn, resourceID string) error {
 	defer stream.Close()
 
 	if err := wire.WriteFrame(stream, &raav1.StreamOpen{
@@ -1107,26 +1159,6 @@ func forwardConn(ctx context.Context, n *node.Node, target identity.NodeID, via,
 	go func() { _, _ = io.Copy(c, stream); done <- struct{}{} }()
 	<-done
 	return nil
-}
-
-// promptConfirm shows the pairing code and asks a human whether it matches.
-//
-// The default is "no" on purpose: a stray Enter must never accept a pairing.
-func promptConfirm(stdout, stderr io.Writer) func(string) (bool, error) {
-	return func(sas string) (bool, error) {
-		fmt.Fprintf(stdout, "\n  confirmation code:  %s\n", sas)
-		fmt.Fprint(stdout, "  does the other device show the same code? [y/N] ")
-		line, err := bufio.NewReader(os.Stdin).ReadString('\n')
-		if err != nil && line == "" {
-			return false, fmt.Errorf("read confirmation: %w", err)
-		}
-		answer := strings.ToLower(strings.TrimSpace(line))
-		return answer == "y" || answer == "yes", nil
-	}
-}
-
-func indent(s string) string {
-	return "  " + strings.ReplaceAll(s, "\n", "\n  ")
 }
 
 func cmdDial(layout paths.Layout, args []string, stdout, stderr io.Writer) int {
