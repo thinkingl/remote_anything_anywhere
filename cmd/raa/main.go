@@ -52,7 +52,7 @@ Commands:
   invite [--listen]   mint a pairing invite and wait for one joiner
   pair --code <code>  join using an invite and compare the confirmation code
   call --addr <addr>  invoke a resource on a peer (requires a grant, or same cluster)
-  call --via <relay>  same, but tunnelled through a relay when direct is impossible
+  call --via <relay>  same, but falls back to a relay when the direct path fails
   sync --addr <addr>  exchange cluster membership with a peer
   punch --via <addr>  attempt a direct connection to a NATed peer
   peers               list remembered peers
@@ -605,40 +605,82 @@ func cmdCall(layout paths.Layout, args []string, stdout, stderr io.Writer) int {
 
 	transportMode := transport.Mode(*mode)
 
-	// openLink returns one connection to the peer, direct or relayed.
-	openLink := func() (transport.Link, error) {
-		if *via != "" {
-			target, err := identity.ParseNodeID(*peer)
-			if err != nil {
-				return nil, err
-			}
-			return transport.DialRelay(ctx, *via, n.ID, target)
+	var target identity.NodeID
+	if *peer != "" {
+		target, err = identity.ParseNodeID(*peer)
+		if err != nil {
+			fmt.Fprintf(stderr, "raa: %v\n", err)
+			return 2
 		}
-		return transport.DialWithRetryMode(ctx, *addr, n.ID, transportMode, 3)
+	}
+
+	// Build the path list in preference order: direct first, relay last. The
+	// caller does not have to know which one will work.
+	type attempt struct {
+		name string
+		dial func() (transport.Link, error)
+	}
+	var attempts []attempt
+
+	directAddr := *addr
+	if directAddr == "" && target != "" {
+		// Fall back to the last address we saw this peer at.
+		if p, err := n.Store.GetPeer(target); err == nil {
+			directAddr = p.LastAddr
+		}
+	}
+	if directAddr != "" {
+		address := directAddr
+		attempts = append(attempts, attempt{"direct", func() (transport.Link, error) {
+			return transport.DialWithRetryMode(ctx, address, n.ID, transportMode, 2)
+		}})
+	}
+	if *via != "" {
+		relayAddress := *via
+		attempts = append(attempts, attempt{"relay", func() (transport.Link, error) {
+			return transport.DialRelay(ctx, relayAddress, n.ID, target)
+		}})
+	}
+	if len(attempts) == 0 {
+		fmt.Fprintln(stderr, "raa: no path to the peer: pass --addr, or --via with --peer")
+		return 2
 	}
 
 	// A TCP link carries a single stream, so its sync needs its own
 	// connection; QUIC and relay links are multiplexed and can share one.
 	shareLink := *via != "" || transportMode != transport.ModeTCP
 
+	var (
+		conn     transport.Link
+		pathName string
+		lastErr  error
+	)
+	for _, a := range attempts {
+		link, err := a.dial()
+		if err == nil {
+			conn, pathName = link, a.name
+			break
+		}
+		lastErr = err
+		fmt.Fprintf(stderr, "raa: path %s unavailable: %v\n", a.name, err)
+	}
+	if conn == nil {
+		fmt.Fprintf(stderr, "raa: no path to the peer: %v\n", lastErr)
+		return 1
+	}
+	defer conn.Close()
+	fmt.Fprintf(stderr, "raa: path: %s\n", pathName)
+
 	if !shareLink {
-		if syncLink, err := openLink(); err == nil {
+		// The sync needs a connection of its own on a single-stream link.
+		if syncLink, err := transport.DialWithRetryMode(ctx, directAddr, n.ID, transportMode, 1); err == nil {
 			if err := peersync.Exchange(ctx, syncLink, n.Store, n.ClusterID, n.ID.ID); err != nil &&
 				!errors.Is(err, peersync.ErrDifferentCluster) {
 				fmt.Fprintf(stderr, "raa: note: cluster sync failed: %v\n", err)
 			}
 			syncLink.Close()
 		}
-	}
-
-	conn, err := openLink()
-	if err != nil {
-		fmt.Fprintf(stderr, "raa: %v\n", err)
-		return 1
-	}
-	defer conn.Close()
-
-	if shareLink {
+	} else {
 		if err := peersync.Exchange(ctx, conn, n.Store, n.ClusterID, n.ID.ID); err != nil &&
 			!errors.Is(err, peersync.ErrDifferentCluster) {
 			fmt.Fprintf(stderr, "raa: note: cluster sync failed: %v\n", err)
