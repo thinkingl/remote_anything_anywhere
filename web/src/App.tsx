@@ -36,6 +36,8 @@ export default function App() {
   const [peers, setPeers] = useState<Peer[]>([]);
   const [resources, setResources] = useState<Resource[]>([]);
   const [nodes, setNodes] = useState<ClusterNode[]>([]);
+  const [nodeName, setNodeName] = useState("");
+  const [clusterName, setClusterName] = useState("");
   const [entryAddrs, setEntryAddrs] = useState("");
   const [entryRoles, setEntryRoles] = useState("relay");
   const [grants, setGrants] = useState<Grant[]>([]);
@@ -45,7 +47,7 @@ export default function App() {
 
   const refresh = useCallback(async () => {
     try {
-      const [s, p, r, g, a, c, pe] = await Promise.all([
+      const [s, p, r, g, a, c, pe, nm] = await Promise.all([
         api.self(),
         api.peers(),
         api.resources(),
@@ -53,6 +55,7 @@ export default function App() {
         api.audit(50),
         api.cluster().catch(() => ({ current: "", nodes: [] as ClusterNode[] })),
         api.publicEntry().catch(() => ({ addresses: [] as string[], roles: [] as string[] })),
+        api.names().catch(() => ({ node_name: "", cluster_name: "" })),
       ]);
       setSelf(s);
       setPeers(p.peers ?? []);
@@ -60,6 +63,8 @@ export default function App() {
       setNodes(c.nodes ?? []);
       setEntryAddrs((pe.addresses ?? []).join(","));
       setEntryRoles((pe.roles ?? []).join(","));
+      setNodeName(nm.node_name ?? "");
+      setClusterName(nm.cluster_name ?? "");
       setGrants(g.grants ?? []);
       setAudit(a.entries ?? []);
       setError(null);
@@ -96,8 +101,8 @@ export default function App() {
         <span className="muted">
           {self ? (
             <>
-              node <span className="mono">{groupID(self.node_id)}</span>
-              {" · "}cluster <span className="mono">{self.cluster_id}</span>
+              {nodeName || "unnamed node"} <span className="mono">({groupID(self.node_id)})</span>
+              {" · "}{clusterName || "unnamed cluster"}
               {" · "}v{self.version}
             </>
           ) : (
@@ -126,6 +131,13 @@ export default function App() {
       {tab === "peers" && <Peers peers={peers} />}
       {tab === "resources" && (
         <>
+          <NamesForm
+            nodeName={nodeName}
+            clusterName={clusterName}
+            onNodeName={setNodeName}
+            onClusterName={setClusterName}
+            onSaved={refresh}
+          />
           <PublicEntryForm
             addresses={entryAddrs}
             roles={entryRoles}
@@ -221,6 +233,49 @@ function Peers({ peers }: { peers: Peer[] }) {
         ))}
       </tbody>
     </table>
+  );
+}
+
+function NamesForm({
+  nodeName,
+  clusterName,
+  onNodeName,
+  onClusterName,
+  onSaved,
+}: {
+  nodeName: string;
+  clusterName: string;
+  onNodeName: (v: string) => void;
+  onClusterName: (v: string) => void;
+  onSaved: () => void;
+}) {
+  const [message, setMessage] = useState("");
+  async function save() {
+    try {
+      await api.saveNames(nodeName, clusterName);
+      setMessage("saved");
+      onSaved();
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : String(e));
+    }
+  }
+  return (
+    <section style={{ marginBottom: "1.5rem", border: "1px solid #2a2f3a", borderRadius: 6, padding: "0.75rem" }}>
+      <h3 style={{ fontSize: "0.95rem", margin: "0 0 0.5rem" }}>Names</h3>
+      <div className="muted" style={{ fontSize: "0.85em", marginBottom: "0.5rem" }}>
+        Display names only. The node id and cluster id stay the real identity.
+      </div>
+      <label style={{ display: "block", marginBottom: "0.4rem" }}>
+        node name{" "}
+        <input value={nodeName} onChange={(e) => onNodeName(e.target.value)} placeholder="living room pi" style={{ width: "16rem" }} />
+      </label>
+      <label style={{ display: "block", marginBottom: "0.5rem" }}>
+        cluster name{" "}
+        <input value={clusterName} onChange={(e) => onClusterName(e.target.value)} placeholder="my home" style={{ width: "16rem" }} />
+      </label>
+      <button onClick={save}>save</button>
+      {message && <span className="muted" style={{ marginLeft: "0.75rem" }}>{message}</span>}
+    </section>
   );
 }
 

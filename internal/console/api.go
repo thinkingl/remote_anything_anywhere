@@ -11,6 +11,7 @@ import (
 
 	"github.com/thinkingl/remote_anything_anywhere/internal/clusterinfo"
 	"github.com/thinkingl/remote_anything_anywhere/internal/identity"
+	"github.com/thinkingl/remote_anything_anywhere/internal/names"
 	"github.com/thinkingl/remote_anything_anywhere/internal/node"
 	"github.com/thinkingl/remote_anything_anywhere/internal/pairing"
 	"github.com/thinkingl/remote_anything_anywhere/internal/resource"
@@ -199,6 +200,42 @@ func Handler(cfg Config) http.Handler {
 
 	// The public entry is configured by hand: nothing about a network can tell
 	// this node it has a public address, so the operator declares it.
+	// Names are display metadata. Renaming never changes identity, so this is
+	// a plain setting rather than a signed membership change.
+	api.HandleFunc("GET /api/v1/names", func(w http.ResponseWriter, r *http.Request) {
+		n := names.Load(cfg.Node.Store)
+		writeJSON(w, http.StatusOK, map[string]string{
+			"node_name": n.Node, "cluster_name": n.Cluster,
+		})
+	})
+
+	api.HandleFunc("PUT /api/v1/names", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			NodeName    *string `json:"node_name"`
+			ClusterName *string `json:"cluster_name"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, errors.New("malformed request body"))
+			return
+		}
+		if req.NodeName != nil {
+			if err := names.SaveNode(cfg.Node.Store, *req.NodeName); err != nil {
+				writeError(w, http.StatusInternalServerError, err)
+				return
+			}
+		}
+		if req.ClusterName != nil {
+			if err := names.SaveCluster(cfg.Node.Store, *req.ClusterName, time.Now().Unix()); err != nil {
+				writeError(w, http.StatusInternalServerError, err)
+				return
+			}
+		}
+		n := names.Load(cfg.Node.Store)
+		writeJSON(w, http.StatusOK, map[string]string{
+			"node_name": n.Node, "cluster_name": n.Cluster,
+		})
+	})
+
 	api.HandleFunc("GET /api/v1/public-entry", func(w http.ResponseWriter, r *http.Request) {
 		raw, ok, err := cfg.Node.Store.GetState(store.StatePublicEntry)
 		if err != nil {
@@ -268,6 +305,7 @@ func Handler(cfg Config) http.Handler {
 		}
 		type nodeView struct {
 			NodeID    string         `json:"node_id"`
+			Name      string         `json:"name,omitempty"`
 			Alias     string         `json:"alias,omitempty"`
 			Current   bool           `json:"current"`
 			Reachable bool           `json:"reachable"`
@@ -277,7 +315,7 @@ func Handler(cfg Config) http.Handler {
 		nodes := cfg.Cluster.Snapshot(r.Context())
 		out := make([]nodeView, 0, len(nodes))
 		for _, n := range nodes {
-			v := nodeView{NodeID: n.NodeID.Raw(), Alias: n.Alias, Current: n.Current, Reachable: n.Reachable, Error: n.Error}
+			v := nodeView{NodeID: n.NodeID.Raw(), Name: n.Name, Alias: n.Alias, Current: n.Current, Reachable: n.Reachable, Error: n.Error}
 			for _, m := range n.Resources {
 				v.Resources = append(v.Resources, resourceView{
 					ID: m.ID, Kind: m.Kind, Title: m.Title,
@@ -287,8 +325,9 @@ func Handler(cfg Config) http.Handler {
 			out = append(out, v)
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
-			"current": cfg.Node.ID.ID.Raw(),
-			"nodes":   out,
+			"current":      cfg.Node.ID.ID.Raw(),
+			"cluster_name": names.Load(cfg.Node.Store).Cluster,
+			"nodes":        out,
 		})
 	})
 

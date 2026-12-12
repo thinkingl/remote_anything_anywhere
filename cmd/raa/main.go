@@ -23,6 +23,7 @@ import (
 	"github.com/thinkingl/remote_anything_anywhere/internal/config"
 	"github.com/thinkingl/remote_anything_anywhere/internal/console"
 	"github.com/thinkingl/remote_anything_anywhere/internal/identity"
+	"github.com/thinkingl/remote_anything_anywhere/internal/names"
 	"github.com/thinkingl/remote_anything_anywhere/internal/node"
 	"github.com/thinkingl/remote_anything_anywhere/internal/pairing"
 	"github.com/thinkingl/remote_anything_anywhere/internal/paths"
@@ -435,7 +436,11 @@ func pushInfoLoop(ctx context.Context, n *node.Node, registry *resource.Registry
 			cancel()
 			continue
 		}
-		push := &raav1.InfoPush{NodeId: n.ID.ID.Raw()}
+		nm := names.Load(n.Store)
+		push := &raav1.InfoPush{
+			NodeId: n.ID.ID.Raw(), NodeName: nm.Node,
+			ClusterName: nm.Cluster, ClusterNameAt: nm.ClusterAt,
+		}
 		for _, m := range registry.Manifests() {
 			push.Resources = append(push.Resources, &raav1.InfoResource{
 				Id: m.ID, Kind: m.Kind, Title: m.Title,

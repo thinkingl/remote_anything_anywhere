@@ -158,6 +158,9 @@ message StreamOpen {
 message InfoPush {
   string node_id = 1;
   repeated InfoResource resources = 2;
+  string node_name = 3;
+  string cluster_name = 4;
+  int64 cluster_name_at = 5;
 }
 
 // InfoRequest asks a peer to describe itself: the cluster view is built from
@@ -176,6 +179,9 @@ message InfoResource {
 message InfoReply {
   string node_id = 1;
   repeated InfoResource resources = 2;
+  string node_name = 3;
+  string cluster_name = 4;
+  int64 cluster_name_at = 5;
 }
 
 

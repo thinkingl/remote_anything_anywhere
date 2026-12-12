@@ -94,6 +94,12 @@ export const api = {
   peers: () => request<{ peers: Peer[] }>("/api/v1/peers"),
   resources: () => request<{ resources: Resource[] }>("/api/v1/resources"),
   cluster: () => request<{ current: string; nodes: ClusterNode[] }>("/api/v1/cluster"),
+  names: () => request<{ node_name: string; cluster_name: string }>("/api/v1/names"),
+  saveNames: (node_name: string, cluster_name: string) =>
+    request<{ node_name: string; cluster_name: string }>("/api/v1/names", {
+      method: "PUT",
+      body: JSON.stringify({ node_name, cluster_name }),
+    }),
   publicEntry: () => request<{ addresses: string[]; roles: string[] }>("/api/v1/public-entry"),
   savePublicEntry: (addresses: string[], roles: string[]) =>
     request<{ addresses: string[]; roles: string[] }>("/api/v1/public-entry", {

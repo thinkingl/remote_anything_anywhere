@@ -17,6 +17,7 @@ import (
 	"github.com/thinkingl/remote_anything_anywhere/internal/cluster"
 	"github.com/thinkingl/remote_anything_anywhere/internal/clusterinfo"
 	"github.com/thinkingl/remote_anything_anywhere/internal/identity"
+	"github.com/thinkingl/remote_anything_anywhere/internal/names"
 	"github.com/thinkingl/remote_anything_anywhere/internal/node"
 	"github.com/thinkingl/remote_anything_anywhere/internal/pairing"
 	"github.com/thinkingl/remote_anything_anywhere/internal/peersync"
@@ -269,7 +270,12 @@ func (a *Agent) handleInfoPush(link transport.Link, stream transport.Stream, pus
 	if os.Getenv("RAA_DEBUG") != "" {
 		fmt.Fprintf(os.Stderr, "push: received from %s (%d resources)\n", peer, len(out))
 	}
-	a.Collector.Push(peer, out)
+	// Adopt a cluster name only when it is newer than ours; a rename made on
+	// one node should reach the others, but two nodes must not fight over it.
+	if _, err := names.AdoptCluster(a.Node.Store, push.GetClusterName(), push.GetClusterNameAt()); err != nil {
+		return
+	}
+	a.Collector.Push(peer, out, push.GetNodeName())
 	// Acknowledge, so the sender can be sure the write landed before it
 	// closes the connection.
 	_ = wire.WriteFrame(stream, &raav1.InfoReply{NodeId: a.Node.ID.ID.Raw()})
@@ -280,7 +286,13 @@ func (a *Agent) handleInfoPush(link transport.Link, stream transport.Stream, pus
 // It returns the same filtered description a manifest exchange would: ids,
 // kinds and titles, never local paths or ports.
 func (a *Agent) handleInfo(stream transport.Stream) {
-	reply := &raav1.InfoReply{NodeId: a.Node.ID.ID.Raw()}
+	names := names.Load(a.Node.Store)
+	reply := &raav1.InfoReply{
+		NodeId:        a.Node.ID.ID.Raw(),
+		NodeName:      names.Node,
+		ClusterName:   names.Cluster,
+		ClusterNameAt: names.ClusterAt,
+	}
 	for _, m := range a.Registry.Manifests() {
 		reply.Resources = append(reply.Resources, &raav1.InfoResource{
 			Id:         m.ID,

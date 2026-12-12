@@ -1098,6 +1098,9 @@ type InfoPush struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	NodeId        string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
 	Resources     []*InfoResource        `protobuf:"bytes,2,rep,name=resources,proto3" json:"resources,omitempty"`
+	NodeName      string                 `protobuf:"bytes,3,opt,name=node_name,json=nodeName,proto3" json:"node_name,omitempty"`
+	ClusterName   string                 `protobuf:"bytes,4,opt,name=cluster_name,json=clusterName,proto3" json:"cluster_name,omitempty"`
+	ClusterNameAt int64                  `protobuf:"varint,5,opt,name=cluster_name_at,json=clusterNameAt,proto3" json:"cluster_name_at,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1144,6 +1147,27 @@ func (x *InfoPush) GetResources() []*InfoResource {
 		return x.Resources
 	}
 	return nil
+}
+
+func (x *InfoPush) GetNodeName() string {
+	if x != nil {
+		return x.NodeName
+	}
+	return ""
+}
+
+func (x *InfoPush) GetClusterName() string {
+	if x != nil {
+		return x.ClusterName
+	}
+	return ""
+}
+
+func (x *InfoPush) GetClusterNameAt() int64 {
+	if x != nil {
+		return x.ClusterNameAt
+	}
+	return 0
 }
 
 // InfoRequest asks a peer to describe itself: the cluster view is built from
@@ -1272,6 +1296,9 @@ type InfoReply struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	NodeId        string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
 	Resources     []*InfoResource        `protobuf:"bytes,2,rep,name=resources,proto3" json:"resources,omitempty"`
+	NodeName      string                 `protobuf:"bytes,3,opt,name=node_name,json=nodeName,proto3" json:"node_name,omitempty"`
+	ClusterName   string                 `protobuf:"bytes,4,opt,name=cluster_name,json=clusterName,proto3" json:"cluster_name,omitempty"`
+	ClusterNameAt int64                  `protobuf:"varint,5,opt,name=cluster_name_at,json=clusterNameAt,proto3" json:"cluster_name_at,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1318,6 +1345,27 @@ func (x *InfoReply) GetResources() []*InfoResource {
 		return x.Resources
 	}
 	return nil
+}
+
+func (x *InfoReply) GetNodeName() string {
+	if x != nil {
+		return x.NodeName
+	}
+	return ""
+}
+
+func (x *InfoReply) GetClusterName() string {
+	if x != nil {
+		return x.ClusterName
+	}
+	return ""
+}
+
+func (x *InfoReply) GetClusterNameAt() int64 {
+	if x != nil {
+		return x.ClusterNameAt
+	}
+	return 0
 }
 
 // RelayOpen asks a node to carry bytes between this peer and another one.
@@ -1655,10 +1703,13 @@ const file_raa_v1_control_proto_rawDesc = "" +
 	"\x04pair\x18\x05 \x01(\v2\x13.raa.v1.PairRequestH\x00R\x04pair\x12)\n" +
 	"\x04info\x18\x06 \x01(\v2\x13.raa.v1.InfoRequestH\x00R\x04info\x12&\n" +
 	"\x04push\x18\a \x01(\v2\x10.raa.v1.InfoPushH\x00R\x04pushB\x06\n" +
-	"\x04kind\"W\n" +
+	"\x04kind\"\xbf\x01\n" +
 	"\bInfoPush\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x122\n" +
-	"\tresources\x18\x02 \x03(\v2\x14.raa.v1.InfoResourceR\tresources\"\r\n" +
+	"\tresources\x18\x02 \x03(\v2\x14.raa.v1.InfoResourceR\tresources\x12\x1b\n" +
+	"\tnode_name\x18\x03 \x01(\tR\bnodeName\x12!\n" +
+	"\fcluster_name\x18\x04 \x01(\tR\vclusterName\x12&\n" +
+	"\x0fcluster_name_at\x18\x05 \x01(\x03R\rclusterNameAt\"\r\n" +
 	"\vInfoRequest\"\xfd\x01\n" +
 	"\fInfoResource\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
@@ -1673,10 +1724,13 @@ const file_raa_v1_control_proto_rawDesc = "" +
 	"\x06params\x18\x06 \x03(\v2 .raa.v1.InfoResource.ParamsEntryR\x06params\x1a9\n" +
 	"\vParamsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"X\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xc0\x01\n" +
 	"\tInfoReply\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x122\n" +
-	"\tresources\x18\x02 \x03(\v2\x14.raa.v1.InfoResourceR\tresources\"$\n" +
+	"\tresources\x18\x02 \x03(\v2\x14.raa.v1.InfoResourceR\tresources\x12\x1b\n" +
+	"\tnode_name\x18\x03 \x01(\tR\bnodeName\x12!\n" +
+	"\fcluster_name\x18\x04 \x01(\tR\vclusterName\x12&\n" +
+	"\x0fcluster_name_at\x18\x05 \x01(\x03R\rclusterNameAt\"$\n" +
 	"\tRelayOpen\x12\x17\n" +
 	"\apeer_id\x18\x01 \x01(\tR\x06peerId\",\n" +
 	"\rPunchRegister\x12\x1b\n" +

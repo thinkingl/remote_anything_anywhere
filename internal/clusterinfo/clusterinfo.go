@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/thinkingl/remote_anything_anywhere/internal/identity"
+	"github.com/thinkingl/remote_anything_anywhere/internal/names"
 	raav1 "github.com/thinkingl/remote_anything_anywhere/internal/proto/raav1"
 	"github.com/thinkingl/remote_anything_anywhere/internal/resource"
 	"github.com/thinkingl/remote_anything_anywhere/internal/store"
@@ -29,8 +30,10 @@ const (
 
 // NodeInfo is one node as the console sees it.
 type NodeInfo struct {
-	NodeID    identity.NodeID
-	Alias     string
+	NodeID identity.NodeID
+	Alias  string
+	// Name is the name the node calls itself.
+	Name      string
 	Current   bool
 	Reachable bool
 	Error     string
@@ -56,6 +59,7 @@ type Aggregator struct {
 
 type pushEntry struct {
 	resources []resource.Manifest
+	name      string
 	at        time.Time
 }
 
@@ -80,6 +84,7 @@ func (a *Aggregator) Snapshot(ctx context.Context) []NodeInfo {
 	now := time.Now()
 	out := []NodeInfo{{
 		NodeID:    a.ID.ID,
+		Name:      names.Load(a.Store).Node,
 		Current:   true,
 		Reachable: true,
 		Resources: a.Registry.Manifests(),
@@ -137,19 +142,21 @@ func (a *Aggregator) lookup(ctx context.Context, p store.Peer, now time.Time) No
 	if pushed && now.Sub(push.at) < pushTTL {
 		info.Reachable = true
 		info.Resources = push.resources
+		info.Name = push.name
 		a.mu.Lock()
 		a.cache[p.NodeID.Raw()] = cached{info: info, at: now}
 		a.mu.Unlock()
 		return info
 	}
 
-	resources, err := a.fetch(ctx, p)
+	resources, name, err := a.fetch(ctx, p)
 	if err != nil {
 		info.Reachable = false
 		info.Error = err.Error()
 	} else {
 		info.Reachable = true
 		info.Resources = resources
+		info.Name = name
 	}
 	// Failures are cached too, so an offline node does not cost a dial on
 	// every poll.
@@ -160,9 +167,9 @@ func (a *Aggregator) lookup(ctx context.Context, p store.Peer, now time.Time) No
 }
 
 // Push records a manifest a peer reported about itself.
-func (a *Aggregator) Push(nodeID identity.NodeID, resources []resource.Manifest) {
+func (a *Aggregator) Push(nodeID identity.NodeID, resources []resource.Manifest, name string) {
 	a.mu.Lock()
-	a.pushes[nodeID.Raw()] = pushEntry{resources: resources, at: time.Now()}
+	a.pushes[nodeID.Raw()] = pushEntry{resources: resources, name: name, at: time.Now()}
 	a.mu.Unlock()
 	// The pushed data is fresher than any cached failure.
 	a.mu.Lock()
@@ -189,7 +196,7 @@ func (a *Aggregator) SetRelayIfEmpty(addr string) {
 	a.mu.Unlock()
 }
 
-func (a *Aggregator) fetch(ctx context.Context, p store.Peer) ([]resource.Manifest, error) {
+func (a *Aggregator) fetch(ctx context.Context, p store.Peer) ([]resource.Manifest, string, error) {
 	// Bound the whole attempt: a relay fallback that waits for a pairing can
 	// otherwise hold the console request open for tens of seconds per peer.
 	fctx, cancel := context.WithTimeout(ctx, fetchTimeout)
@@ -198,13 +205,13 @@ func (a *Aggregator) fetch(ctx context.Context, p store.Peer) ([]resource.Manife
 
 	link, err := a.dial(ctx, p)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	defer link.Close()
 
 	stream, err := link.OpenStream(ctx)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	defer stream.Close()
 	_ = stream.SetDeadline(time.Now().Add(5 * time.Second))
@@ -212,15 +219,18 @@ func (a *Aggregator) fetch(ctx context.Context, p store.Peer) ([]resource.Manife
 	if err := wire.WriteFrame(stream, &raav1.StreamOpen{
 		Kind: &raav1.StreamOpen_Info{Info: &raav1.InfoRequest{}},
 	}); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	var reply raav1.InfoReply
 	if err := wire.ReadFrame(stream, &reply); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if reply.GetNodeId() != p.NodeID.Raw() {
-		return nil, errors.New("clusterinfo: peer answered with another identity")
+		return nil, "", errors.New("clusterinfo: peer answered with another identity")
 	}
+	// Names travel with the info exchange, so a rename on one node reaches the
+	// others the next time they ask. Last writer wins, settled by timestamp.
+	_, _ = names.AdoptCluster(a.Store, reply.GetClusterName(), reply.GetClusterNameAt())
 
 	// Discovering the public entry here means a node needs no --relay flag:
 	// the first successful fetch tells it where the cluster's entry is.
@@ -243,7 +253,7 @@ func (a *Aggregator) fetch(ctx context.Context, p store.Peer) ([]resource.Manife
 			Params:     r.GetParams(),
 		})
 	}
-	return out, nil
+	return out, reply.GetNodeName(), nil
 }
 
 func (a *Aggregator) dial(ctx context.Context, p store.Peer) (transport.Link, error) {

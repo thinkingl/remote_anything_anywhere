@@ -12,6 +12,13 @@ import (
 const StateClusterID = "cluster_id"
 
 // GetState reads a node-wide value.
+// Display names are set by the operator; they are metadata, not identity.
+const (
+	StateNodeName      = "node_name"
+	StateClusterName   = "cluster_name"
+	StateClusterNameAt = "cluster_name_at"
+)
+
 // StatePublicEntry stores the operator-declared public entry as JSON.
 const StatePublicEntry = "public_entry"
 
