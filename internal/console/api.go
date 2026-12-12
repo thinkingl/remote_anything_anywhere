@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/thinkingl/remote_anything_anywhere/internal/clusterinfo"
 	"github.com/thinkingl/remote_anything_anywhere/internal/identity"
 	"github.com/thinkingl/remote_anything_anywhere/internal/node"
 	"github.com/thinkingl/remote_anything_anywhere/internal/pairing"
@@ -25,6 +26,8 @@ type Config struct {
 
 	// Pairing, when set, enables invite-based pairing from the console.
 	Pairing *pairing.Manager
+	// Cluster builds the cluster-wide node/resource view.
+	Cluster *clusterinfo.Aggregator
 	// Advertise is what invites tell the joiner to dial.
 	Advertise []string
 
@@ -190,6 +193,44 @@ func Handler(cfg Config) http.Handler {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"entries": entries})
+	})
+
+	api.HandleFunc("GET /api/v1/cluster", func(w http.ResponseWriter, r *http.Request) {
+		if cfg.Cluster == nil {
+			writeError(w, http.StatusNotImplemented, errors.New("cluster view is not enabled"))
+			return
+		}
+		type resourceView struct {
+			ID         string   `json:"id"`
+			Kind       string   `json:"kind"`
+			Title      string   `json:"title"`
+			Visibility string   `json:"visibility"`
+			Operations []string `json:"operations"`
+		}
+		type nodeView struct {
+			NodeID    string         `json:"node_id"`
+			Alias     string         `json:"alias,omitempty"`
+			Current   bool           `json:"current"`
+			Reachable bool           `json:"reachable"`
+			Error     string         `json:"error,omitempty"`
+			Resources []resourceView `json:"resources"`
+		}
+		nodes := cfg.Cluster.Snapshot(r.Context())
+		out := make([]nodeView, 0, len(nodes))
+		for _, n := range nodes {
+			v := nodeView{NodeID: n.NodeID.Raw(), Alias: n.Alias, Current: n.Current, Reachable: n.Reachable, Error: n.Error}
+			for _, m := range n.Resources {
+				v.Resources = append(v.Resources, resourceView{
+					ID: m.ID, Kind: m.Kind, Title: m.Title,
+					Visibility: string(m.Visibility), Operations: m.Operations,
+				})
+			}
+			out = append(out, v)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"current": cfg.Node.ID.ID.Raw(),
+			"nodes":   out,
+		})
 	})
 
 	api.HandleFunc("POST /api/v1/pairing/invites", func(w http.ResponseWriter, r *http.Request) {

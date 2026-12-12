@@ -62,6 +62,9 @@ message PairRequest {
   bytes proof = 1;
   // invite_id names which invite this handshake is for.
   string invite_id = 2;
+  // addresses are where the joiner will listen once it serves, so the inviter
+  // can reach it later without waiting for it to dial in.
+  repeated string addresses = 3;
 }
 
 // PairAccept proves the inviter holds it too, and states the relationship.
@@ -145,7 +148,25 @@ message StreamOpen {
     PunchRegister punch = 3;
     RelayOpen relay = 4;
     PairRequest pair = 5;
+    InfoRequest info = 6;
   }
+}
+
+// InfoRequest asks a peer to describe itself: the cluster view is built from
+// these answers rather than from anything a node claims on another's behalf.
+message InfoRequest {}
+
+message InfoResource {
+  string id = 1;
+  string kind = 2;
+  string title = 3;
+  string visibility = 4;
+  repeated string operations = 5;
+}
+
+message InfoReply {
+  string node_id = 1;
+  repeated InfoResource resources = 2;
 }
 
 

@@ -352,7 +352,10 @@ type PairRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Proof []byte                 `protobuf:"bytes,1,opt,name=proof,proto3" json:"proof,omitempty"`
 	// invite_id names which invite this handshake is for.
-	InviteId      string `protobuf:"bytes,2,opt,name=invite_id,json=inviteId,proto3" json:"invite_id,omitempty"`
+	InviteId string `protobuf:"bytes,2,opt,name=invite_id,json=inviteId,proto3" json:"invite_id,omitempty"`
+	// addresses are where the joiner will listen once it serves, so the inviter
+	// can reach it later without waiting for it to dial in.
+	Addresses     []string `protobuf:"bytes,3,rep,name=addresses,proto3" json:"addresses,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -399,6 +402,13 @@ func (x *PairRequest) GetInviteId() string {
 		return x.InviteId
 	}
 	return ""
+}
+
+func (x *PairRequest) GetAddresses() []string {
+	if x != nil {
+		return x.Addresses
+	}
+	return nil
 }
 
 // PairAccept proves the inviter holds it too, and states the relationship.
@@ -929,6 +939,7 @@ type StreamOpen struct {
 	//	*StreamOpen_Punch
 	//	*StreamOpen_Relay
 	//	*StreamOpen_Pair
+	//	*StreamOpen_Info
 	Kind          isStreamOpen_Kind `protobuf_oneof:"kind"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1016,6 +1027,15 @@ func (x *StreamOpen) GetPair() *PairRequest {
 	return nil
 }
 
+func (x *StreamOpen) GetInfo() *InfoRequest {
+	if x != nil {
+		if x, ok := x.Kind.(*StreamOpen_Info); ok {
+			return x.Info
+		}
+	}
+	return nil
+}
+
 type isStreamOpen_Kind interface {
 	isStreamOpen_Kind()
 }
@@ -1040,6 +1060,10 @@ type StreamOpen_Pair struct {
 	Pair *PairRequest `protobuf:"bytes,5,opt,name=pair,proto3,oneof"`
 }
 
+type StreamOpen_Info struct {
+	Info *InfoRequest `protobuf:"bytes,6,opt,name=info,proto3,oneof"`
+}
+
 func (*StreamOpen_Resource) isStreamOpen_Kind() {}
 
 func (*StreamOpen_ClusterSync) isStreamOpen_Kind() {}
@@ -1049,6 +1073,174 @@ func (*StreamOpen_Punch) isStreamOpen_Kind() {}
 func (*StreamOpen_Relay) isStreamOpen_Kind() {}
 
 func (*StreamOpen_Pair) isStreamOpen_Kind() {}
+
+func (*StreamOpen_Info) isStreamOpen_Kind() {}
+
+// InfoRequest asks a peer to describe itself: the cluster view is built from
+// these answers rather than from anything a node claims on another's behalf.
+type InfoRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InfoRequest) Reset() {
+	*x = InfoRequest{}
+	mi := &file_raa_v1_control_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InfoRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InfoRequest) ProtoMessage() {}
+
+func (x *InfoRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_raa_v1_control_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InfoRequest.ProtoReflect.Descriptor instead.
+func (*InfoRequest) Descriptor() ([]byte, []int) {
+	return file_raa_v1_control_proto_rawDescGZIP(), []int{14}
+}
+
+type InfoResource struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Kind          string                 `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
+	Title         string                 `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
+	Visibility    string                 `protobuf:"bytes,4,opt,name=visibility,proto3" json:"visibility,omitempty"`
+	Operations    []string               `protobuf:"bytes,5,rep,name=operations,proto3" json:"operations,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InfoResource) Reset() {
+	*x = InfoResource{}
+	mi := &file_raa_v1_control_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InfoResource) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InfoResource) ProtoMessage() {}
+
+func (x *InfoResource) ProtoReflect() protoreflect.Message {
+	mi := &file_raa_v1_control_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InfoResource.ProtoReflect.Descriptor instead.
+func (*InfoResource) Descriptor() ([]byte, []int) {
+	return file_raa_v1_control_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *InfoResource) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *InfoResource) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *InfoResource) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *InfoResource) GetVisibility() string {
+	if x != nil {
+		return x.Visibility
+	}
+	return ""
+}
+
+func (x *InfoResource) GetOperations() []string {
+	if x != nil {
+		return x.Operations
+	}
+	return nil
+}
+
+type InfoReply struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	NodeId        string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	Resources     []*InfoResource        `protobuf:"bytes,2,rep,name=resources,proto3" json:"resources,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InfoReply) Reset() {
+	*x = InfoReply{}
+	mi := &file_raa_v1_control_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InfoReply) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InfoReply) ProtoMessage() {}
+
+func (x *InfoReply) ProtoReflect() protoreflect.Message {
+	mi := &file_raa_v1_control_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InfoReply.ProtoReflect.Descriptor instead.
+func (*InfoReply) Descriptor() ([]byte, []int) {
+	return file_raa_v1_control_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *InfoReply) GetNodeId() string {
+	if x != nil {
+		return x.NodeId
+	}
+	return ""
+}
+
+func (x *InfoReply) GetResources() []*InfoResource {
+	if x != nil {
+		return x.Resources
+	}
+	return nil
+}
 
 // RelayOpen asks a node to carry bytes between this peer and another one.
 //
@@ -1063,7 +1255,7 @@ type RelayOpen struct {
 
 func (x *RelayOpen) Reset() {
 	*x = RelayOpen{}
-	mi := &file_raa_v1_control_proto_msgTypes[14]
+	mi := &file_raa_v1_control_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1075,7 +1267,7 @@ func (x *RelayOpen) String() string {
 func (*RelayOpen) ProtoMessage() {}
 
 func (x *RelayOpen) ProtoReflect() protoreflect.Message {
-	mi := &file_raa_v1_control_proto_msgTypes[14]
+	mi := &file_raa_v1_control_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1088,7 +1280,7 @@ func (x *RelayOpen) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RelayOpen.ProtoReflect.Descriptor instead.
 func (*RelayOpen) Descriptor() ([]byte, []int) {
-	return file_raa_v1_control_proto_rawDescGZIP(), []int{14}
+	return file_raa_v1_control_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *RelayOpen) GetPeerId() string {
@@ -1109,7 +1301,7 @@ type PunchRegister struct {
 
 func (x *PunchRegister) Reset() {
 	*x = PunchRegister{}
-	mi := &file_raa_v1_control_proto_msgTypes[15]
+	mi := &file_raa_v1_control_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1121,7 +1313,7 @@ func (x *PunchRegister) String() string {
 func (*PunchRegister) ProtoMessage() {}
 
 func (x *PunchRegister) ProtoReflect() protoreflect.Message {
-	mi := &file_raa_v1_control_proto_msgTypes[15]
+	mi := &file_raa_v1_control_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1134,7 +1326,7 @@ func (x *PunchRegister) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PunchRegister.ProtoReflect.Descriptor instead.
 func (*PunchRegister) Descriptor() ([]byte, []int) {
-	return file_raa_v1_control_proto_rawDescGZIP(), []int{15}
+	return file_raa_v1_control_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *PunchRegister) GetTargetId() string {
@@ -1154,7 +1346,7 @@ type PunchPeer struct {
 
 func (x *PunchPeer) Reset() {
 	*x = PunchPeer{}
-	mi := &file_raa_v1_control_proto_msgTypes[16]
+	mi := &file_raa_v1_control_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1166,7 +1358,7 @@ func (x *PunchPeer) String() string {
 func (*PunchPeer) ProtoMessage() {}
 
 func (x *PunchPeer) ProtoReflect() protoreflect.Message {
-	mi := &file_raa_v1_control_proto_msgTypes[16]
+	mi := &file_raa_v1_control_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1179,7 +1371,7 @@ func (x *PunchPeer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PunchPeer.ProtoReflect.Descriptor instead.
 func (*PunchPeer) Descriptor() ([]byte, []int) {
-	return file_raa_v1_control_proto_rawDescGZIP(), []int{16}
+	return file_raa_v1_control_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *PunchPeer) GetAddress() string {
@@ -1202,7 +1394,7 @@ type ClusterSyncRequest struct {
 
 func (x *ClusterSyncRequest) Reset() {
 	*x = ClusterSyncRequest{}
-	mi := &file_raa_v1_control_proto_msgTypes[17]
+	mi := &file_raa_v1_control_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1214,7 +1406,7 @@ func (x *ClusterSyncRequest) String() string {
 func (*ClusterSyncRequest) ProtoMessage() {}
 
 func (x *ClusterSyncRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_raa_v1_control_proto_msgTypes[17]
+	mi := &file_raa_v1_control_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1227,7 +1419,7 @@ func (x *ClusterSyncRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClusterSyncRequest.ProtoReflect.Descriptor instead.
 func (*ClusterSyncRequest) Descriptor() ([]byte, []int) {
-	return file_raa_v1_control_proto_rawDescGZIP(), []int{17}
+	return file_raa_v1_control_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *ClusterSyncRequest) GetClusterId() string {
@@ -1254,7 +1446,7 @@ type ClusterSyncResponse struct {
 
 func (x *ClusterSyncResponse) Reset() {
 	*x = ClusterSyncResponse{}
-	mi := &file_raa_v1_control_proto_msgTypes[18]
+	mi := &file_raa_v1_control_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1266,7 +1458,7 @@ func (x *ClusterSyncResponse) String() string {
 func (*ClusterSyncResponse) ProtoMessage() {}
 
 func (x *ClusterSyncResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_raa_v1_control_proto_msgTypes[18]
+	mi := &file_raa_v1_control_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1279,7 +1471,7 @@ func (x *ClusterSyncResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClusterSyncResponse.ProtoReflect.Descriptor instead.
 func (*ClusterSyncResponse) Descriptor() ([]byte, []int) {
-	return file_raa_v1_control_proto_rawDescGZIP(), []int{18}
+	return file_raa_v1_control_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *ClusterSyncResponse) GetEvents() []*ClusterEvent {
@@ -1329,10 +1521,11 @@ const file_raa_v1_control_proto_rawDesc = "" +
 	"\n" +
 	"cluster_id\x18\a \x01(\tR\tclusterId\x12\x12\n" +
 	"\x04kind\x18\b \x01(\tR\x04kind\x12\x0e\n" +
-	"\x02id\x18\t \x01(\tR\x02id\"@\n" +
+	"\x02id\x18\t \x01(\tR\x02id\"^\n" +
 	"\vPairRequest\x12\x14\n" +
 	"\x05proof\x18\x01 \x01(\fR\x05proof\x12\x1b\n" +
-	"\tinvite_id\x18\x02 \x01(\tR\binviteId\"`\n" +
+	"\tinvite_id\x18\x02 \x01(\tR\binviteId\x12\x1c\n" +
+	"\taddresses\x18\x03 \x03(\tR\taddresses\"`\n" +
 	"\n" +
 	"PairAccept\x12\x14\n" +
 	"\x05proof\x18\x01 \x01(\fR\x05proof\x12\x1d\n" +
@@ -1374,15 +1567,30 @@ const file_raa_v1_control_proto_rawDesc = "" +
 	"\x03sig\x18\b \x01(\fR\x03sig\x12\x0e\n" +
 	"\x02ts\x18\t \x01(\x03R\x02ts\";\n" +
 	"\vClusterSync\x12,\n" +
-	"\x06events\x18\x01 \x03(\v2\x14.raa.v1.ClusterEventR\x06events\"\x8e\x02\n" +
+	"\x06events\x18\x01 \x03(\v2\x14.raa.v1.ClusterEventR\x06events\"\xb9\x02\n" +
 	"\n" +
 	"StreamOpen\x122\n" +
 	"\bresource\x18\x01 \x01(\v2\x14.raa.v1.ResourceOpenH\x00R\bresource\x12?\n" +
 	"\fcluster_sync\x18\x02 \x01(\v2\x1a.raa.v1.ClusterSyncRequestH\x00R\vclusterSync\x12-\n" +
 	"\x05punch\x18\x03 \x01(\v2\x15.raa.v1.PunchRegisterH\x00R\x05punch\x12)\n" +
 	"\x05relay\x18\x04 \x01(\v2\x11.raa.v1.RelayOpenH\x00R\x05relay\x12)\n" +
-	"\x04pair\x18\x05 \x01(\v2\x13.raa.v1.PairRequestH\x00R\x04pairB\x06\n" +
-	"\x04kind\"$\n" +
+	"\x04pair\x18\x05 \x01(\v2\x13.raa.v1.PairRequestH\x00R\x04pair\x12)\n" +
+	"\x04info\x18\x06 \x01(\v2\x13.raa.v1.InfoRequestH\x00R\x04infoB\x06\n" +
+	"\x04kind\"\r\n" +
+	"\vInfoRequest\"\x88\x01\n" +
+	"\fInfoResource\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
+	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x14\n" +
+	"\x05title\x18\x03 \x01(\tR\x05title\x12\x1e\n" +
+	"\n" +
+	"visibility\x18\x04 \x01(\tR\n" +
+	"visibility\x12\x1e\n" +
+	"\n" +
+	"operations\x18\x05 \x03(\tR\n" +
+	"operations\"X\n" +
+	"\tInfoReply\x12\x17\n" +
+	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x122\n" +
+	"\tresources\x18\x02 \x03(\v2\x14.raa.v1.InfoResourceR\tresources\"$\n" +
 	"\tRelayOpen\x12\x17\n" +
 	"\apeer_id\x18\x01 \x01(\tR\x06peerId\",\n" +
 	"\rPunchRegister\x12\x1b\n" +
@@ -1409,7 +1617,7 @@ func file_raa_v1_control_proto_rawDescGZIP() []byte {
 	return file_raa_v1_control_proto_rawDescData
 }
 
-var file_raa_v1_control_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
+var file_raa_v1_control_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
 var file_raa_v1_control_proto_goTypes = []any{
 	(*Hello)(nil),               // 0: raa.v1.Hello
 	(*HelloAck)(nil),            // 1: raa.v1.HelloAck
@@ -1425,26 +1633,31 @@ var file_raa_v1_control_proto_goTypes = []any{
 	(*ClusterEvent)(nil),        // 11: raa.v1.ClusterEvent
 	(*ClusterSync)(nil),         // 12: raa.v1.ClusterSync
 	(*StreamOpen)(nil),          // 13: raa.v1.StreamOpen
-	(*RelayOpen)(nil),           // 14: raa.v1.RelayOpen
-	(*PunchRegister)(nil),       // 15: raa.v1.PunchRegister
-	(*PunchPeer)(nil),           // 16: raa.v1.PunchPeer
-	(*ClusterSyncRequest)(nil),  // 17: raa.v1.ClusterSyncRequest
-	(*ClusterSyncResponse)(nil), // 18: raa.v1.ClusterSyncResponse
+	(*InfoRequest)(nil),         // 14: raa.v1.InfoRequest
+	(*InfoResource)(nil),        // 15: raa.v1.InfoResource
+	(*InfoReply)(nil),           // 16: raa.v1.InfoReply
+	(*RelayOpen)(nil),           // 17: raa.v1.RelayOpen
+	(*PunchRegister)(nil),       // 18: raa.v1.PunchRegister
+	(*PunchPeer)(nil),           // 19: raa.v1.PunchPeer
+	(*ClusterSyncRequest)(nil),  // 20: raa.v1.ClusterSyncRequest
+	(*ClusterSyncResponse)(nil), // 21: raa.v1.ClusterSyncResponse
 }
 var file_raa_v1_control_proto_depIdxs = []int32{
 	11, // 0: raa.v1.ClusterSync.events:type_name -> raa.v1.ClusterEvent
 	8,  // 1: raa.v1.StreamOpen.resource:type_name -> raa.v1.ResourceOpen
-	17, // 2: raa.v1.StreamOpen.cluster_sync:type_name -> raa.v1.ClusterSyncRequest
-	15, // 3: raa.v1.StreamOpen.punch:type_name -> raa.v1.PunchRegister
-	14, // 4: raa.v1.StreamOpen.relay:type_name -> raa.v1.RelayOpen
+	20, // 2: raa.v1.StreamOpen.cluster_sync:type_name -> raa.v1.ClusterSyncRequest
+	18, // 3: raa.v1.StreamOpen.punch:type_name -> raa.v1.PunchRegister
+	17, // 4: raa.v1.StreamOpen.relay:type_name -> raa.v1.RelayOpen
 	4,  // 5: raa.v1.StreamOpen.pair:type_name -> raa.v1.PairRequest
-	11, // 6: raa.v1.ClusterSyncRequest.events:type_name -> raa.v1.ClusterEvent
-	11, // 7: raa.v1.ClusterSyncResponse.events:type_name -> raa.v1.ClusterEvent
-	8,  // [8:8] is the sub-list for method output_type
-	8,  // [8:8] is the sub-list for method input_type
-	8,  // [8:8] is the sub-list for extension type_name
-	8,  // [8:8] is the sub-list for extension extendee
-	0,  // [0:8] is the sub-list for field type_name
+	14, // 6: raa.v1.StreamOpen.info:type_name -> raa.v1.InfoRequest
+	15, // 7: raa.v1.InfoReply.resources:type_name -> raa.v1.InfoResource
+	11, // 8: raa.v1.ClusterSyncRequest.events:type_name -> raa.v1.ClusterEvent
+	11, // 9: raa.v1.ClusterSyncResponse.events:type_name -> raa.v1.ClusterEvent
+	10, // [10:10] is the sub-list for method output_type
+	10, // [10:10] is the sub-list for method input_type
+	10, // [10:10] is the sub-list for extension type_name
+	10, // [10:10] is the sub-list for extension extendee
+	0,  // [0:10] is the sub-list for field type_name
 }
 
 func init() { file_raa_v1_control_proto_init() }
@@ -1458,6 +1671,7 @@ func file_raa_v1_control_proto_init() {
 		(*StreamOpen_Punch)(nil),
 		(*StreamOpen_Relay)(nil),
 		(*StreamOpen_Pair)(nil),
+		(*StreamOpen_Info)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
@@ -1465,7 +1679,7 @@ func file_raa_v1_control_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_raa_v1_control_proto_rawDesc), len(file_raa_v1_control_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   19,
+			NumMessages:   22,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

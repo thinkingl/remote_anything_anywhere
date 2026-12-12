@@ -35,6 +35,9 @@ type Config struct {
 	// Returning false aborts the pairing. It must be set.
 	Confirm func(sas string) (bool, error)
 
+	// Advertise tells the inviter where this node will listen once it serves.
+	Advertise []string
+
 	// Transport selects the link type; empty means auto.
 	Transport transport.Mode
 
@@ -455,8 +458,9 @@ func JoinVia(ctx context.Context, cfg Config, inviteText string, onSAS func(stri
 	_ = stream.SetDeadline(cfg.now().Add(streamTimeout))
 
 	req := &raav1.PairRequest{
-		InviteId: inv.ID,
-		Proof:    openProof(inv.Nonce, cfg.ID.ID, cfg.ID.Public),
+		InviteId:  inv.ID,
+		Proof:     openProof(inv.Nonce, cfg.ID.ID, cfg.ID.Public),
+		Addresses: cfg.Advertise,
 	}
 	if err := wire.WriteFrame(stream, &raav1.StreamOpen{
 		Kind: &raav1.StreamOpen_Pair{Pair: req},

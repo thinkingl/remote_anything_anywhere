@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, ApiError } from "./api";
-import type { AuditEntry, Grant, Peer, Resource, SelfInfo } from "./api";
+import type { AuditEntry, ClusterNode, Grant, Peer, Resource, SelfInfo } from "./api";
 
 type Tab = "overview" | "peers" | "resources" | "grants" | "audit";
 
@@ -35,6 +35,7 @@ export default function App() {
   const [self, setSelf] = useState<SelfInfo | null>(null);
   const [peers, setPeers] = useState<Peer[]>([]);
   const [resources, setResources] = useState<Resource[]>([]);
+  const [nodes, setNodes] = useState<ClusterNode[]>([]);
   const [grants, setGrants] = useState<Grant[]>([]);
   const [audit, setAudit] = useState<AuditEntry[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -42,16 +43,18 @@ export default function App() {
 
   const refresh = useCallback(async () => {
     try {
-      const [s, p, r, g, a] = await Promise.all([
+      const [s, p, r, g, a, c] = await Promise.all([
         api.self(),
         api.peers(),
         api.resources(),
         api.grants(),
         api.audit(50),
+        api.cluster().catch(() => ({ current: "", nodes: [] as ClusterNode[] })),
       ]);
       setSelf(s);
       setPeers(p.peers ?? []);
       setResources(r.resources ?? []);
+      setNodes(c.nodes ?? []);
       setGrants(g.grants ?? []);
       setAudit(a.entries ?? []);
       setError(null);
@@ -116,7 +119,7 @@ export default function App() {
         <Overview self={self} peers={peers} resources={resources} grants={grants} />
       )}
       {tab === "peers" && <Peers peers={peers} />}
-      {tab === "resources" && <Resources resources={resources} />}
+      {tab === "resources" && <Resources nodes={nodes} resources={resources} />}
       {tab === "grants" && (
         <GrantsTab
           peers={peers}
@@ -205,35 +208,55 @@ function Peers({ peers }: { peers: Peer[] }) {
   );
 }
 
-function Resources({ resources }: { resources: Resource[] }) {
-  if (resources.length === 0) {
-    return <div className="empty">This node shares nothing yet. Start it with <code>--share &lt;dir&gt;</code>.</div>;
-  }
+function Resources({ nodes, resources }: { nodes: ClusterNode[]; resources: Resource[] }) {
+  // The cluster view is authoritative when it is available; the local list is
+  // the fallback for a node that has not been added to a cluster yet.
+  const groups: ClusterNode[] =
+    nodes.length > 0
+      ? nodes
+      : [{ node_id: "", alias: "", current: true, reachable: true, resources }];
+
   return (
-    <table>
-      <thead>
-        <tr>
-          <th>ID</th>
-          <th>Kind</th>
-          <th>Title</th>
-          <th>Visibility</th>
-          <th>Operations</th>
-        </tr>
-      </thead>
-      <tbody>
-        {resources.map((r) => (
-          <tr key={r.id}>
-            <td className="mono">{r.id}</td>
-            <td className="mono muted">{r.kind}</td>
-            <td>{r.title}</td>
-            <td>
-              <span className="tag">{r.visibility}</span>
-            </td>
-            <td className="mono muted">{r.operations.join(", ")}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <>
+      {groups.map((n) => (
+        <section key={n.node_id || "local"} style={{ marginBottom: "1.5rem" }}>
+          <h3 style={{ fontSize: "0.95rem", margin: "0 0 0.4rem" }}>
+            <span className="mono">{n.node_id ? groupID(n.node_id) : "this node"}</span>
+            {n.current && <span className="tag" style={{ marginLeft: "0.5rem" }}>current</span>}
+            {!n.reachable && <span className="tag" style={{ marginLeft: "0.5rem" }}>unreachable</span>}
+            {n.alias && <span className="muted" style={{ marginLeft: "0.5rem" }}>{n.alias}</span>}
+          </h3>
+          {!n.reachable ? (
+            <div className="muted" style={{ fontSize: "0.9em" }}>{n.error || "no route to this node"}</div>
+          ) : n.resources.length === 0 ? (
+            <div className="muted" style={{ fontSize: "0.9em" }}>shares nothing</div>
+          ) : (
+            <table>
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>Kind</th>
+                  <th>Title</th>
+                  <th>Visibility</th>
+                  <th>Operations</th>
+                </tr>
+              </thead>
+              <tbody>
+                {n.resources.map((r) => (
+                  <tr key={r.id}>
+                    <td className="mono">{r.id}</td>
+                    <td className="mono muted">{r.kind}</td>
+                    <td>{r.title}</td>
+                    <td><span className="tag">{r.visibility}</span></td>
+                    <td className="mono muted">{r.operations.join(", ")}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </section>
+      ))}
+    </>
   );
 }
 

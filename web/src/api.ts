@@ -62,6 +62,15 @@ export interface Resource {
   operations: string[];
 }
 
+export interface ClusterNode {
+  node_id: string;
+  alias?: string;
+  current: boolean;
+  reachable: boolean;
+  error?: string;
+  resources: Resource[];
+}
+
 export interface Grant {
   peer_id: string;
   resource_id: string;
@@ -84,6 +93,7 @@ export const api = {
   self: () => request<SelfInfo>("/api/v1/self"),
   peers: () => request<{ peers: Peer[] }>("/api/v1/peers"),
   resources: () => request<{ resources: Resource[] }>("/api/v1/resources"),
+  cluster: () => request<{ current: string; nodes: ClusterNode[] }>("/api/v1/cluster"),
   grants: () => request<{ grants: Grant[] }>("/api/v1/grants"),
   audit: (limit = 50) =>
     request<{ entries: AuditEntry[] }>(`/api/v1/audit?limit=${limit}`),

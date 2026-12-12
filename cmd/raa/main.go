@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/thinkingl/remote_anything_anywhere/internal/agent"
+	"github.com/thinkingl/remote_anything_anywhere/internal/clusterinfo"
 	"github.com/thinkingl/remote_anything_anywhere/internal/config"
 	"github.com/thinkingl/remote_anything_anywhere/internal/console"
 	"github.com/thinkingl/remote_anything_anywhere/internal/identity"
@@ -314,6 +315,7 @@ func cmdServe(layout paths.Layout, cfg *config.Config, args []string, stdout, st
 	}
 
 	pairMgr := pairing.NewManager(n.ID, n.Store, n.ClusterID)
+	agg := clusterinfo.New(n.ID, n.Store, registry, *relayAddr)
 	ag := &agent.Agent{Node: n, Registry: registry, Pairing: pairMgr}
 
 	quicSrv, err := transport.Listen(*listen, n.ID)
@@ -349,6 +351,7 @@ func cmdServe(layout paths.Layout, cfg *config.Config, args []string, stdout, st
 		Version:   version,
 		Token:     token,
 		Pairing:   pairMgr,
+		Cluster:   agg,
 		Advertise: advertise,
 	}, *consoleAddr)
 	if err != nil {
@@ -550,6 +553,7 @@ func cmdPair(layout paths.Layout, args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	code := fs.String("code", "", "invite code (omit to read it from stdin)")
 	mode := fs.String("transport", "auto", "quic, tcp or auto")
+	adv := fs.String("advertise", "", "address this node will listen on after pairing (host:port)")
 	timeout := fs.Duration("timeout", 10*time.Minute, "overall timeout")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -578,8 +582,12 @@ func cmdPair(layout paths.Layout, args []string, stdout, stderr io.Writer) int {
 
 	// The confirmation happens on the other side: this node shows the code and
 	// waits, which is why there is no prompt here.
+	var advertise []string
+	if *adv != "" {
+		advertise = []string{*adv}
+	}
 	res, err := pairing.JoinVia(ctx, pairing.Config{
-		ID: n.ID, Store: n.Store, Transport: transport.Mode(*mode),
+		ID: n.ID, Store: n.Store, Transport: transport.Mode(*mode), Advertise: advertise,
 	}, text, func(sas string) {
 		fmt.Fprintf(stdout, "\n  confirmation code:  %s\n", sas)
 		fmt.Fprintln(stdout, "  ask the other side to enter this code, then wait...")

@@ -150,6 +150,10 @@ func (a *Agent) handleStream(ctx context.Context, link transport.Link, stream tr
 		a.handleRelay(ctx, link, stream, req)
 		return
 	}
+	if opener.GetInfo() != nil {
+		a.handleInfo(stream)
+		return
+	}
 	if req := opener.GetPair(); req != nil {
 		if a.Pairing == nil {
 			_ = wire.WriteFrame(stream, &raav1.PairResult{Ok: false, Reason: "pairing is not enabled"})
@@ -230,6 +234,24 @@ func (a *Agent) handleRelay(ctx context.Context, link transport.Link, stream tra
 		return
 	}
 	a.record(self, "net.data", "ok", targetID.Raw())
+}
+
+// handleInfo answers a peer's request for this node's resource manifest.
+//
+// It returns the same filtered description a manifest exchange would: ids,
+// kinds and titles, never local paths or ports.
+func (a *Agent) handleInfo(stream transport.Stream) {
+	reply := &raav1.InfoReply{NodeId: a.Node.ID.ID.Raw()}
+	for _, m := range a.Registry.Manifests() {
+		reply.Resources = append(reply.Resources, &raav1.InfoResource{
+			Id:         m.ID,
+			Kind:       m.Kind,
+			Title:      m.Title,
+			Visibility: string(m.Visibility),
+			Operations: m.Operations,
+		})
+	}
+	_ = wire.WriteFrame(stream, reply)
 }
 
 // handlePunch answers a hole-punching lookup with the address this node sees

@@ -245,7 +245,7 @@ func (m *Manager) Handle(ctx context.Context, link transport.Link, stream transp
 		return
 	}
 
-	if err := m.commit(inv, peer); err != nil {
+	if err := m.commit(inv, peer, req.GetAddresses()); err != nil {
 		_ = wire.WriteFrame(stream, &raav1.ClusterSync{})
 		finish(false, "storage error")
 		return
@@ -280,7 +280,7 @@ func (m *Manager) takeInvite(id string) (*Invite, error) {
 }
 
 // commit records the peer and, for a cluster invite, the membership event.
-func (m *Manager) commit(inv *Invite, peer transport.Peer) error {
+func (m *Manager) commit(inv *Invite, peer transport.Peer, advertised []string) error {
 	relation := store.RelationFriend
 	if inv.Kind == KindCluster {
 		relation = store.RelationCluster
@@ -290,7 +290,7 @@ func (m *Manager) commit(inv *Invite, peer transport.Peer) error {
 		PublicKey: peer.PublicKey,
 		ClusterID: inv.ClusterID,
 		Relation:  relation,
-		LastAddr:  peer.Addr.String(),
+		LastAddr:  firstAddr(advertised, peer.Addr.String()),
 	}); err != nil {
 		return err
 	}
@@ -338,6 +338,17 @@ func (m *Manager) AddMember(peer identity.NodeID, key ed25519.PublicKey) error {
 		return err
 	}
 	return peersync.RecordMembers(m.Store, m.Cluster, members, m.ID.ID)
+}
+
+// firstAddr prefers what the joiner says it will listen on; the observed
+// source address is an ephemeral port and cannot be dialled later.
+func firstAddr(advertised []string, fallback string) string {
+	for _, a := range advertised {
+		if a != "" {
+			return a
+		}
+	}
+	return fallback
 }
 
 func randomID() string {
