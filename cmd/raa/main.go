@@ -52,6 +52,7 @@ Commands:
   invite [--listen]   mint a pairing invite and wait for one joiner
   pair --code <code>  join using an invite and compare the confirmation code
   call --addr <addr>  invoke a resource on a peer (requires a grant, or same cluster)
+  call --via <relay>  same, but tunnelled through a relay when direct is impossible
   sync --addr <addr>  exchange cluster membership with a peer
   punch --via <addr>  attempt a direct connection to a NATed peer
   peers               list remembered peers
@@ -192,6 +193,7 @@ func cmdServe(layout paths.Layout, cfg *config.Config, args []string, stdout, st
 	shareTitle := fs.String("share-title", "Shared directory", "human title for --share")
 	shareVis := fs.String("share-visibility", "granted", "who may see the resource: peers, granted or hidden")
 	consoleAddr := fs.String("console", "", "local console address (default 127.0.0.1:7421)")
+	relayAddr := fs.String("relay", "", "relay node address; pre-establish relayed links to known peers")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -330,6 +332,18 @@ func cmdServe(layout paths.Layout, cfg *config.Config, args []string, stdout, st
 	fmt.Fprintf(stdout, "listening on %s (quic + tcp)\n", quicSrv.Addr())
 	fmt.Fprintf(stdout, "console:  http://%s\n", consoleSrv.Addr())
 
+	if *relayAddr != "" {
+		peers, err := n.Store.ListPeers()
+		if err != nil {
+			fmt.Fprintf(stderr, "raa: %v\n", err)
+			return 1
+		}
+		for _, p := range peers {
+			go relayLoop(ctx, n, ag, *relayAddr, p.NodeID, stdout, stderr)
+		}
+		fmt.Fprintf(stdout, "relay:  %s (%d peers)\n", *relayAddr, len(peers))
+	}
+
 	serveLinks(ctx, quicSrv, n, ag, stdout, stderr)
 	serveLinks(ctx, tcpSrv, n, ag, stdout, stderr)
 
@@ -337,6 +351,35 @@ func cmdServe(layout paths.Layout, cfg *config.Config, args []string, stdout, st
 	// until a signal arrives, or the listeners vanish immediately.
 	<-ctx.Done()
 	return 0
+}
+
+// relayLoop keeps a relayed link to one peer alive.
+//
+// Both sides of a relayed connection must open a stream to the relay, so a
+// serving node pre-establishes one per known peer and serves resources on it
+// exactly as it would on a direct connection.
+func relayLoop(ctx context.Context, n *node.Node, ag *agent.Agent, relayAddr string, peer identity.NodeID, stdout, stderr io.Writer) {
+	for ctx.Err() == nil {
+		link, err := transport.DialRelay(ctx, relayAddr, n.ID, peer)
+		if err != nil {
+			if ctx.Err() == nil {
+				fmt.Fprintf(stderr, "raa: relay to %s: %v\n", peer, err)
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(5 * time.Second):
+			}
+			continue
+		}
+		fmt.Fprintf(stdout, "relayed link to %s established\n", peer)
+		ag.HandleLink(ctx, link)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Second):
+		}
+	}
 }
 
 // acceptor is shared by the QUIC and TCP servers.
@@ -531,12 +574,22 @@ func cmdCall(layout paths.Layout, args []string, stdout, stderr io.Writer) int {
 	op := fs.String("op", "list", "operation")
 	payload := fs.String("args", "", "JSON arguments")
 	mode := fs.String("transport", "auto", "quic, tcp or auto")
+	via := fs.String("via", "", "relay address, host:port (implies --peer)")
+	peer := fs.String("peer", "", "target node id, required with --via")
 	timeout := fs.Duration("timeout", 30*time.Second, "overall timeout")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if *addr == "" || *id == "" {
-		fmt.Fprintln(stderr, "raa: call requires --addr and --resource")
+	if *id == "" {
+		fmt.Fprintln(stderr, "raa: call requires --resource")
+		return 2
+	}
+	if *via != "" && *peer == "" {
+		fmt.Fprintln(stderr, "raa: --via requires --peer")
+		return 2
+	}
+	if *via == "" && *addr == "" {
+		fmt.Fprintln(stderr, "raa: call requires --addr or --via")
 		return 2
 	}
 
@@ -552,24 +605,45 @@ func cmdCall(layout paths.Layout, args []string, stdout, stderr io.Writer) int {
 
 	transportMode := transport.Mode(*mode)
 
-	// Membership converges lazily: sync before asking for anything, so a peer
-	// that has never seen this node still recognises it by the time the
-	// request arrives. It gets its own link because a TCP link carries a
-	// single stream and the resource request needs one too.
-	if syncLink, err := transport.DialMode(ctx, *addr, n.ID, transportMode); err == nil {
-		if err := peersync.Exchange(ctx, syncLink, n.Store, n.ClusterID, n.ID.ID); err != nil &&
-			!errors.Is(err, peersync.ErrDifferentCluster) {
-			fmt.Fprintf(stderr, "raa: note: cluster sync failed: %v\n", err)
+	// openLink returns one connection to the peer, direct or relayed.
+	openLink := func() (transport.Link, error) {
+		if *via != "" {
+			target, err := identity.ParseNodeID(*peer)
+			if err != nil {
+				return nil, err
+			}
+			return transport.DialRelay(ctx, *via, n.ID, target)
 		}
-		syncLink.Close()
+		return transport.DialWithRetryMode(ctx, *addr, n.ID, transportMode, 3)
 	}
 
-	conn, err := transport.DialWithRetryMode(ctx, *addr, n.ID, transportMode, 3)
+	// A TCP link carries a single stream, so its sync needs its own
+	// connection; QUIC and relay links are multiplexed and can share one.
+	shareLink := *via != "" || transportMode != transport.ModeTCP
+
+	if !shareLink {
+		if syncLink, err := openLink(); err == nil {
+			if err := peersync.Exchange(ctx, syncLink, n.Store, n.ClusterID, n.ID.ID); err != nil &&
+				!errors.Is(err, peersync.ErrDifferentCluster) {
+				fmt.Fprintf(stderr, "raa: note: cluster sync failed: %v\n", err)
+			}
+			syncLink.Close()
+		}
+	}
+
+	conn, err := openLink()
 	if err != nil {
 		fmt.Fprintf(stderr, "raa: %v\n", err)
 		return 1
 	}
 	defer conn.Close()
+
+	if shareLink {
+		if err := peersync.Exchange(ctx, conn, n.Store, n.ClusterID, n.ID.ID); err != nil &&
+			!errors.Is(err, peersync.ErrDifferentCluster) {
+			fmt.Fprintf(stderr, "raa: note: cluster sync failed: %v\n", err)
+		}
+	}
 
 	stream, err := conn.OpenStream(ctx)
 	if err != nil {

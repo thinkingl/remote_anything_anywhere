@@ -20,6 +20,7 @@ import (
 	"github.com/thinkingl/remote_anything_anywhere/internal/peersync"
 	"github.com/thinkingl/remote_anything_anywhere/internal/policy"
 	raav1 "github.com/thinkingl/remote_anything_anywhere/internal/proto/raav1"
+	"github.com/thinkingl/remote_anything_anywhere/internal/relay"
 	"github.com/thinkingl/remote_anything_anywhere/internal/resource"
 	"github.com/thinkingl/remote_anything_anywhere/internal/store"
 	"github.com/thinkingl/remote_anything_anywhere/internal/transport"
@@ -37,6 +38,15 @@ type Agent struct {
 	// punch tracks where each peer appears to come from, so two NATed nodes
 	// can find each other through this one.
 	punch punchRegistry
+
+	relayHub  *relay.Hub
+	relayOnce sync.Once
+}
+
+// relay returns the hub, creating it on first use.
+func (a *Agent) relay() *relay.Hub {
+	a.relayOnce.Do(func() { a.relayHub = relay.NewHub(relay.DefaultLimits) })
+	return a.relayHub
 }
 
 // punchRegistry remembers the address each node connects from.
@@ -131,6 +141,10 @@ func (a *Agent) handleStream(ctx context.Context, link transport.Link, stream tr
 		a.handlePunch(ctx, link, stream, req)
 		return
 	}
+	if req := opener.GetRelay(); req != nil {
+		a.handleRelay(ctx, link, stream, req)
+		return
+	}
 	open := opener.GetResource()
 	if open == nil {
 		_ = wire.WriteFrame(stream, &raav1.ResourceReply{Ok: false, Error: "unknown request"})
@@ -157,6 +171,37 @@ func (a *Agent) handleStream(ctx context.Context, link transport.Link, stream tr
 		a.record(peerID, open.GetResourceId(), "ok", open.GetOp())
 	}
 	_ = wire.WriteFrame(stream, end)
+}
+
+// handleRelay pairs two peers and forwards opaque bytes between them.
+//
+// The relay only carries what the peers' own QUIC connection produces, so it
+// holds no session key and cannot read the traffic. It refuses to relay for
+// peers it does not know, so an open relay cannot be turned into a public exit
+// by a stranger.
+func (a *Agent) handleRelay(ctx context.Context, link transport.Link, stream transport.Stream, req *raav1.RelayOpen) {
+	self := link.PeerInfo().NodeID
+	targetID, err := identity.ParseNodeID(req.GetPeerId())
+	if err != nil || targetID == self {
+		_ = wire.WriteFrame(stream, &raav1.ResourceReply{Ok: false, Error: "invalid relay target"})
+		return
+	}
+
+	if _, err := a.Node.Store.GetPeer(self); err != nil {
+		_ = wire.WriteFrame(stream, &raav1.ResourceReply{Ok: false, Error: "unknown peer"})
+		return
+	}
+	if _, err := a.Node.Store.GetPeer(targetID); err != nil {
+		_ = wire.WriteFrame(stream, &raav1.ResourceReply{Ok: false, Error: "unknown relay target"})
+		return
+	}
+
+	// No further framing: everything after this point is opaque relayed bytes.
+	if err := a.relay().Serve(ctx, self, targetID, stream); err != nil {
+		a.record(self, "net.data", "error", err.Error())
+		return
+	}
+	a.record(self, "net.data", "ok", targetID.Raw())
 }
 
 // handlePunch answers a hole-punching lookup with the address this node sees

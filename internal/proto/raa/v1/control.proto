@@ -130,7 +130,16 @@ message StreamOpen {
     ResourceOpen resource = 1;
     ClusterSyncRequest cluster_sync = 2;
     PunchRegister punch = 3;
+    RelayOpen relay = 4;
   }
+}
+
+// RelayOpen asks a node to carry bytes between this peer and another one.
+//
+// The relay pairs the two streams and copies bytes between them. It never
+// terminates the inner QUIC connection, so it cannot read what it carries.
+message RelayOpen {
+  string peer_id = 1;
 }
 
 // PunchRegister asks a publicly reachable node to tell us the address it sees
