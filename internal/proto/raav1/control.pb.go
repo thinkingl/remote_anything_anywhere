@@ -1121,6 +1121,7 @@ type InfoResource struct {
 	Title         string                 `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
 	Visibility    string                 `protobuf:"bytes,4,opt,name=visibility,proto3" json:"visibility,omitempty"`
 	Operations    []string               `protobuf:"bytes,5,rep,name=operations,proto3" json:"operations,omitempty"`
+	Params        map[string]string      `protobuf:"bytes,6,rep,name=params,proto3" json:"params,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1186,6 +1187,13 @@ func (x *InfoResource) GetVisibility() string {
 func (x *InfoResource) GetOperations() []string {
 	if x != nil {
 		return x.Operations
+	}
+	return nil
+}
+
+func (x *InfoResource) GetParams() map[string]string {
+	if x != nil {
+		return x.Params
 	}
 	return nil
 }
@@ -1577,7 +1585,7 @@ const file_raa_v1_control_proto_rawDesc = "" +
 	"\x04pair\x18\x05 \x01(\v2\x13.raa.v1.PairRequestH\x00R\x04pair\x12)\n" +
 	"\x04info\x18\x06 \x01(\v2\x13.raa.v1.InfoRequestH\x00R\x04infoB\x06\n" +
 	"\x04kind\"\r\n" +
-	"\vInfoRequest\"\x88\x01\n" +
+	"\vInfoRequest\"\xfd\x01\n" +
 	"\fInfoResource\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x14\n" +
@@ -1587,7 +1595,11 @@ const file_raa_v1_control_proto_rawDesc = "" +
 	"visibility\x12\x1e\n" +
 	"\n" +
 	"operations\x18\x05 \x03(\tR\n" +
-	"operations\"X\n" +
+	"operations\x128\n" +
+	"\x06params\x18\x06 \x03(\v2 .raa.v1.InfoResource.ParamsEntryR\x06params\x1a9\n" +
+	"\vParamsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"X\n" +
 	"\tInfoReply\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x122\n" +
 	"\tresources\x18\x02 \x03(\v2\x14.raa.v1.InfoResourceR\tresources\"$\n" +
@@ -1617,7 +1629,7 @@ func file_raa_v1_control_proto_rawDescGZIP() []byte {
 	return file_raa_v1_control_proto_rawDescData
 }
 
-var file_raa_v1_control_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
+var file_raa_v1_control_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
 var file_raa_v1_control_proto_goTypes = []any{
 	(*Hello)(nil),               // 0: raa.v1.Hello
 	(*HelloAck)(nil),            // 1: raa.v1.HelloAck
@@ -1641,6 +1653,7 @@ var file_raa_v1_control_proto_goTypes = []any{
 	(*PunchPeer)(nil),           // 19: raa.v1.PunchPeer
 	(*ClusterSyncRequest)(nil),  // 20: raa.v1.ClusterSyncRequest
 	(*ClusterSyncResponse)(nil), // 21: raa.v1.ClusterSyncResponse
+	nil,                         // 22: raa.v1.InfoResource.ParamsEntry
 }
 var file_raa_v1_control_proto_depIdxs = []int32{
 	11, // 0: raa.v1.ClusterSync.events:type_name -> raa.v1.ClusterEvent
@@ -1650,14 +1663,15 @@ var file_raa_v1_control_proto_depIdxs = []int32{
 	17, // 4: raa.v1.StreamOpen.relay:type_name -> raa.v1.RelayOpen
 	4,  // 5: raa.v1.StreamOpen.pair:type_name -> raa.v1.PairRequest
 	14, // 6: raa.v1.StreamOpen.info:type_name -> raa.v1.InfoRequest
-	15, // 7: raa.v1.InfoReply.resources:type_name -> raa.v1.InfoResource
-	11, // 8: raa.v1.ClusterSyncRequest.events:type_name -> raa.v1.ClusterEvent
-	11, // 9: raa.v1.ClusterSyncResponse.events:type_name -> raa.v1.ClusterEvent
-	10, // [10:10] is the sub-list for method output_type
-	10, // [10:10] is the sub-list for method input_type
-	10, // [10:10] is the sub-list for extension type_name
-	10, // [10:10] is the sub-list for extension extendee
-	0,  // [0:10] is the sub-list for field type_name
+	22, // 7: raa.v1.InfoResource.params:type_name -> raa.v1.InfoResource.ParamsEntry
+	15, // 8: raa.v1.InfoReply.resources:type_name -> raa.v1.InfoResource
+	11, // 9: raa.v1.ClusterSyncRequest.events:type_name -> raa.v1.ClusterEvent
+	11, // 10: raa.v1.ClusterSyncResponse.events:type_name -> raa.v1.ClusterEvent
+	11, // [11:11] is the sub-list for method output_type
+	11, // [11:11] is the sub-list for method input_type
+	11, // [11:11] is the sub-list for extension type_name
+	11, // [11:11] is the sub-list for extension extendee
+	0,  // [0:11] is the sub-list for field type_name
 }
 
 func init() { file_raa_v1_control_proto_init() }
@@ -1679,7 +1693,7 @@ func file_raa_v1_control_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_raa_v1_control_proto_rawDesc), len(file_raa_v1_control_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   22,
+			NumMessages:   23,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

@@ -91,11 +91,12 @@ func Handler(cfg Config) http.Handler {
 	api.HandleFunc("GET /api/v1/resources", func(w http.ResponseWriter, r *http.Request) {
 		manifests := cfg.Registry.Manifests()
 		type resourceView struct {
-			ID         string   `json:"id"`
-			Kind       string   `json:"kind"`
-			Title      string   `json:"title"`
-			Visibility string   `json:"visibility"`
-			Operations []string `json:"operations"`
+			ID         string            `json:"id"`
+			Kind       string            `json:"kind"`
+			Title      string            `json:"title"`
+			Visibility string            `json:"visibility"`
+			Operations []string          `json:"operations"`
+			Params     map[string]string `json:"params,omitempty"`
 		}
 		out := make([]resourceView, 0, len(manifests))
 		for _, m := range manifests {
@@ -105,6 +106,7 @@ func Handler(cfg Config) http.Handler {
 				Title:      m.Title,
 				Visibility: string(m.Visibility),
 				Operations: m.Operations,
+				Params:     m.Params,
 			})
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"resources": out})
@@ -195,17 +197,74 @@ func Handler(cfg Config) http.Handler {
 		writeJSON(w, http.StatusOK, map[string]any{"entries": entries})
 	})
 
+	// The public entry is configured by hand: nothing about a network can tell
+	// this node it has a public address, so the operator declares it.
+	api.HandleFunc("GET /api/v1/public-entry", func(w http.ResponseWriter, r *http.Request) {
+		raw, ok, err := cfg.Node.Store.GetState(store.StatePublicEntry)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		if !ok || raw == "" {
+			writeJSON(w, http.StatusOK, map[string]any{"addresses": []string{}, "roles": []string{}})
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(raw))
+	})
+
+	api.HandleFunc("PUT /api/v1/public-entry", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Addresses []string `json:"addresses"`
+			Roles     []string `json:"roles"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, errors.New("malformed request body"))
+			return
+		}
+		entry, err := resource.NewPublicEntry(req.Addresses, req.Roles)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		if err := cfg.Registry.Replace(entry); err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		body, _ := json.Marshal(map[string]any{"addresses": entry.Addresses, "roles": entry.Roles})
+		if err := cfg.Node.Store.SetState(store.StatePublicEntry, string(body)); err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		_, _ = cfg.Node.Store.AppendAudit(store.AuditEntry{
+			Actor: cfg.Node.ID.ID.Raw(), Target: "public-entry",
+			Action: "resource.public_entry", Result: "ok",
+			Detail: string(body),
+		})
+		writeJSON(w, http.StatusOK, map[string]any{"addresses": entry.Addresses, "roles": entry.Roles})
+	})
+
+	api.HandleFunc("DELETE /api/v1/public-entry", func(w http.ResponseWriter, r *http.Request) {
+		cfg.Registry.Remove("public-entry")
+		if err := cfg.Node.Store.SetState(store.StatePublicEntry, ""); err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+	})
+
 	api.HandleFunc("GET /api/v1/cluster", func(w http.ResponseWriter, r *http.Request) {
 		if cfg.Cluster == nil {
 			writeError(w, http.StatusNotImplemented, errors.New("cluster view is not enabled"))
 			return
 		}
 		type resourceView struct {
-			ID         string   `json:"id"`
-			Kind       string   `json:"kind"`
-			Title      string   `json:"title"`
-			Visibility string   `json:"visibility"`
-			Operations []string `json:"operations"`
+			ID         string            `json:"id"`
+			Kind       string            `json:"kind"`
+			Title      string            `json:"title"`
+			Visibility string            `json:"visibility"`
+			Operations []string          `json:"operations"`
+			Params     map[string]string `json:"params,omitempty"`
 		}
 		type nodeView struct {
 			NodeID    string         `json:"node_id"`
@@ -222,7 +281,7 @@ func Handler(cfg Config) http.Handler {
 			for _, m := range n.Resources {
 				v.Resources = append(v.Resources, resourceView{
 					ID: m.ID, Kind: m.Kind, Title: m.Title,
-					Visibility: string(m.Visibility), Operations: m.Operations,
+					Visibility: string(m.Visibility), Operations: m.Operations, Params: m.Params,
 				})
 			}
 			out = append(out, v)

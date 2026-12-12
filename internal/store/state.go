@@ -12,6 +12,9 @@ import (
 const StateClusterID = "cluster_id"
 
 // GetState reads a node-wide value.
+// StatePublicEntry stores the operator-declared public entry as JSON.
+const StatePublicEntry = "public_entry"
+
 func (s *Store) GetState(key string) (string, bool, error) {
 	var value string
 	err := s.db.QueryRow(`SELECT value FROM node_state WHERE key = ?`, key).Scan(&value)

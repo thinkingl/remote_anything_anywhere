@@ -162,6 +162,7 @@ message InfoResource {
   string title = 3;
   string visibility = 4;
   repeated string operations = 5;
+  map<string, string> params = 6;
 }
 
 message InfoReply {

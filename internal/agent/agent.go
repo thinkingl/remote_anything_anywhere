@@ -249,6 +249,7 @@ func (a *Agent) handleInfo(stream transport.Stream) {
 			Title:      m.Title,
 			Visibility: string(m.Visibility),
 			Operations: m.Operations,
+			Params:     m.Params,
 		})
 	}
 	_ = wire.WriteFrame(stream, reply)

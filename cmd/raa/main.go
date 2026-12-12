@@ -273,6 +273,21 @@ func cmdServe(layout paths.Layout, cfg *config.Config, args []string, stdout, st
 			return 1
 		}
 	}
+	// A public entry is declared by hand, so it is restored from state rather
+	// than from a flag: restarting must not silently drop the node's only
+	// reachable address.
+	if raw, ok, err := n.Store.GetState(store.StatePublicEntry); err == nil && ok && raw != "" {
+		var pe struct {
+			Addresses []string `json:"addresses"`
+			Roles     []string `json:"roles"`
+		}
+		if json.Unmarshal([]byte(raw), &pe) == nil {
+			if entry, err := resource.NewPublicEntry(pe.Addresses, pe.Roles); err == nil {
+				_ = registry.Replace(entry)
+			}
+		}
+	}
+
 	if *forward != "" {
 		tun, err := resource.NewTunnel(*forwardID, "Tunnel to "+*forward, *forward, resource.Visibility(*shareVis))
 		if err != nil {

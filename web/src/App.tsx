@@ -36,6 +36,8 @@ export default function App() {
   const [peers, setPeers] = useState<Peer[]>([]);
   const [resources, setResources] = useState<Resource[]>([]);
   const [nodes, setNodes] = useState<ClusterNode[]>([]);
+  const [entryAddrs, setEntryAddrs] = useState("");
+  const [entryRoles, setEntryRoles] = useState("relay");
   const [grants, setGrants] = useState<Grant[]>([]);
   const [audit, setAudit] = useState<AuditEntry[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -43,18 +45,21 @@ export default function App() {
 
   const refresh = useCallback(async () => {
     try {
-      const [s, p, r, g, a, c] = await Promise.all([
+      const [s, p, r, g, a, c, pe] = await Promise.all([
         api.self(),
         api.peers(),
         api.resources(),
         api.grants(),
         api.audit(50),
         api.cluster().catch(() => ({ current: "", nodes: [] as ClusterNode[] })),
+        api.publicEntry().catch(() => ({ addresses: [] as string[], roles: [] as string[] })),
       ]);
       setSelf(s);
       setPeers(p.peers ?? []);
       setResources(r.resources ?? []);
       setNodes(c.nodes ?? []);
+      setEntryAddrs((pe.addresses ?? []).join(","));
+      setEntryRoles((pe.roles ?? []).join(","));
       setGrants(g.grants ?? []);
       setAudit(a.entries ?? []);
       setError(null);
@@ -119,7 +124,18 @@ export default function App() {
         <Overview self={self} peers={peers} resources={resources} grants={grants} />
       )}
       {tab === "peers" && <Peers peers={peers} />}
-      {tab === "resources" && <Resources nodes={nodes} resources={resources} />}
+      {tab === "resources" && (
+        <>
+          <PublicEntryForm
+            addresses={entryAddrs}
+            roles={entryRoles}
+            onAddresses={setEntryAddrs}
+            onRoles={setEntryRoles}
+            onSaved={refresh}
+          />
+          <Resources nodes={nodes} resources={resources} />
+        </>
+      )}
       {tab === "grants" && (
         <GrantsTab
           peers={peers}
@@ -205,6 +221,74 @@ function Peers({ peers }: { peers: Peer[] }) {
         ))}
       </tbody>
     </table>
+  );
+}
+
+function PublicEntryForm({
+  addresses,
+  roles,
+  onAddresses,
+  onRoles,
+  onSaved,
+}: {
+  addresses: string;
+  roles: string;
+  onAddresses: (v: string) => void;
+  onRoles: (v: string) => void;
+  onSaved: () => void;
+}) {
+  const [message, setMessage] = useState("");
+
+  async function save() {
+    const list = addresses.split(",").map((s) => s.trim()).filter(Boolean);
+    const roleList = roles.split(",").map((s) => s.trim()).filter(Boolean);
+    try {
+      await api.savePublicEntry(list, roleList);
+      setMessage("saved");
+      onSaved();
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  async function remove() {
+    try {
+      await api.deletePublicEntry();
+      setMessage("deleted");
+      onSaved();
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  return (
+    <section style={{ marginBottom: "1.5rem", border: "1px solid #2a2f3a", borderRadius: 6, padding: "0.75rem" }}>
+      <h3 style={{ fontSize: "0.95rem", margin: "0 0 0.5rem" }}>Public entry</h3>
+      <div className="muted" style={{ fontSize: "0.85em", marginBottom: "0.5rem" }}>
+        Where other nodes reach this one from the internet. Nothing can discover this for you, so declare it here.
+      </div>
+      <label style={{ display: "block", marginBottom: "0.4rem" }}>
+        addresses{" "}
+        <input
+          value={addresses}
+          onChange={(e) => onAddresses(e.target.value)}
+          placeholder="lizhixing.top:3000"
+          style={{ width: "18rem" }}
+        />
+      </label>
+      <label style={{ display: "block", marginBottom: "0.5rem" }}>
+        roles{" "}
+        <input
+          value={roles}
+          onChange={(e) => onRoles(e.target.value)}
+          placeholder="relay,signal"
+          style={{ width: "12rem" }}
+        />
+      </label>
+      <button onClick={save}>save</button>{" "}
+      <button onClick={remove}>delete</button>
+      {message && <span className="muted" style={{ marginLeft: "0.75rem" }}>{message}</span>}
+    </section>
   );
 }
 

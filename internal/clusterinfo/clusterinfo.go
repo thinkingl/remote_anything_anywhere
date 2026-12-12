@@ -160,6 +160,7 @@ func (a *Aggregator) fetch(ctx context.Context, p store.Peer) ([]resource.Manife
 			Title:      r.GetTitle(),
 			Visibility: resource.Visibility(r.GetVisibility()),
 			Operations: r.GetOperations(),
+			Params:     r.GetParams(),
 		})
 	}
 	return out, nil

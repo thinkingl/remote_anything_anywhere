@@ -94,6 +94,13 @@ export const api = {
   peers: () => request<{ peers: Peer[] }>("/api/v1/peers"),
   resources: () => request<{ resources: Resource[] }>("/api/v1/resources"),
   cluster: () => request<{ current: string; nodes: ClusterNode[] }>("/api/v1/cluster"),
+  publicEntry: () => request<{ addresses: string[]; roles: string[] }>("/api/v1/public-entry"),
+  savePublicEntry: (addresses: string[], roles: string[]) =>
+    request<{ addresses: string[]; roles: string[] }>("/api/v1/public-entry", {
+      method: "PUT",
+      body: JSON.stringify({ addresses, roles }),
+    }),
+  deletePublicEntry: () => request<{ status: string }>("/api/v1/public-entry", { method: "DELETE" }),
   grants: () => request<{ grants: Grant[] }>("/api/v1/grants"),
   audit: (limit = 50) =>
     request<{ entries: AuditEntry[] }>(`/api/v1/audit?limit=${limit}`),

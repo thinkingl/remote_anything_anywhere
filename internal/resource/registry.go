@@ -64,6 +64,9 @@ type Manifest struct {
 	Title      string
 	Visibility Visibility
 	Operations []string
+	// Params carry public, non-sensitive metadata (addresses, roles). They
+	// describe a resource; they never carry credentials or local paths.
+	Params map[string]string
 }
 
 // ErrNotFound is returned for an unknown resource.
@@ -96,6 +99,42 @@ func (r *Registry) Register(res Resource) error {
 	r.resources[m.ID] = res
 	r.order = append(r.order, m.ID)
 	return nil
+}
+
+// Replace installs a resource, replacing any with the same id.
+//
+// Only for resources the operator manages at runtime: registering twice stays
+// an error, because a silently replaced resource is a silently changed
+// permission surface.
+func (r *Registry) Replace(res Resource) error {
+	m := res.Describe()
+	if m.ID == "" {
+		return fmt.Errorf("resource: manifest has no id")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, exists := r.resources[m.ID]; !exists {
+		r.order = append(r.order, m.ID)
+	}
+	r.resources[m.ID] = res
+	return nil
+}
+
+// Remove drops a resource by id.
+func (r *Registry) Remove(id string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.resources[id]; !ok {
+		return false
+	}
+	delete(r.resources, id)
+	for i, v := range r.order {
+		if v == id {
+			r.order = append(r.order[:i], r.order[i+1:]...)
+			break
+		}
+	}
+	return true
 }
 
 // Lookup returns a resource by id.
