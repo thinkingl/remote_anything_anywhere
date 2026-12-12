@@ -11,6 +11,7 @@ import (
 
 	"github.com/thinkingl/remote_anything_anywhere/internal/identity"
 	"github.com/thinkingl/remote_anything_anywhere/internal/node"
+	"github.com/thinkingl/remote_anything_anywhere/internal/pairing"
 	"github.com/thinkingl/remote_anything_anywhere/internal/resource"
 	"github.com/thinkingl/remote_anything_anywhere/internal/store"
 )
@@ -21,6 +22,11 @@ type Config struct {
 	Registry *resource.Registry
 	Version  string
 	Token    string
+
+	// Pairing, when set, enables invite-based pairing from the console.
+	Pairing *pairing.Manager
+	// Advertise is what invites tell the joiner to dial.
+	Advertise []string
 
 	// Now is injected for tests; nil means time.Now.
 	Now func() time.Time
@@ -184,6 +190,80 @@ func Handler(cfg Config) http.Handler {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"entries": entries})
+	})
+
+	api.HandleFunc("POST /api/v1/pairing/invites", func(w http.ResponseWriter, r *http.Request) {
+		if cfg.Pairing == nil {
+			writeError(w, http.StatusNotImplemented, errors.New("pairing is not enabled"))
+			return
+		}
+		var req struct {
+			Kind       string `json:"kind"`
+			TTLSeconds int64  `json:"ttl_seconds"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, errors.New("malformed request body"))
+			return
+		}
+		kind := pairing.Kind(req.Kind)
+		if kind == "" {
+			kind = pairing.KindCluster
+		}
+		ttl := time.Duration(req.TTLSeconds) * time.Second
+		inv, err := cfg.Pairing.CreateInvite(cfg.Advertise, kind, ttl)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		code, err := inv.String()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{
+			"invite_id":  inv.ID,
+			"code":       code,
+			"expires_at": inv.ExpiresAt,
+		})
+	})
+
+	api.HandleFunc("GET /api/v1/pairing/pending", func(w http.ResponseWriter, r *http.Request) {
+		if cfg.Pairing == nil {
+			writeError(w, http.StatusNotImplemented, errors.New("pairing is not enabled"))
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"pending": cfg.Pairing.ListPending()})
+	})
+
+	api.HandleFunc("POST /api/v1/pairing/pending/{id}/confirm", func(w http.ResponseWriter, r *http.Request) {
+		if cfg.Pairing == nil {
+			writeError(w, http.StatusNotImplemented, errors.New("pairing is not enabled"))
+			return
+		}
+		var req struct {
+			Code string `json:"code"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, errors.New("malformed request body"))
+			return
+		}
+		if err := cfg.Pairing.Confirm(r.PathValue("id"), req.Code); err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "confirmed"})
+	})
+
+	api.HandleFunc("POST /api/v1/pairing/pending/{id}/reject", func(w http.ResponseWriter, r *http.Request) {
+		if cfg.Pairing == nil {
+			writeError(w, http.StatusNotImplemented, errors.New("pairing is not enabled"))
+			return
+		}
+		if err := cfg.Pairing.Reject(r.PathValue("id")); err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "rejected"})
 	})
 
 	// The page itself is not behind the token: a browser cannot attach a

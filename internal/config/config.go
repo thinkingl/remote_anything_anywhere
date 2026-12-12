@@ -27,10 +27,13 @@ type Share struct {
 
 // Config mirrors the file.
 type Config struct {
-	DataDir string  `toml:"data_dir"`
-	Listen  string  `toml:"listen"`
-	Console string  `toml:"console"`
-	Shares  []Share `toml:"share"`
+	DataDir string `toml:"data_dir"`
+	Listen  string `toml:"listen"`
+	Console string `toml:"console"`
+	// Advertise is what invites tell joiners to dial; needed when listening
+	// on 0.0.0.0 or behind a port mapping.
+	Advertise []string `toml:"advertise"`
+	Shares    []Share  `toml:"share"`
 }
 
 // Load reads path. A missing file is only an error when required is true;

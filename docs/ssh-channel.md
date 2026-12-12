@@ -38,13 +38,24 @@ ssh target 'raa --data-dir /var/lib/raa serve \
 ## 中继节点
 
 ```bash
-# 生成集群邀请码（一次性，30 分钟有效）
-raa --data-dir /var/lib/raa invite --kind cluster \
-    --listen 0.0.0.0:3000 --advertise <公网IP>:3000
-
-# 常驻服务
-raa --data-dir /var/lib/raa serve --listen 0.0.0.0:3000 --console 127.0.0.1:3001
+# 常驻服务（配对不再需要停服）
+raa --data-dir /var/lib/raa serve --listen 0.0.0.0:3000 \
+    --console 127.0.0.1:3001 --advertise <公网IP>:3000
 ```
+
+**加设备不再需要重启服务**：
+
+```bash
+# 运行中生成邀请（走控制台 API）
+raa --data-dir /var/lib/raa invite --kind cluster --ttl 24h
+
+# 对端执行 pair 后会显示一个确认码，在这里输入它
+raa --data-dir /var/lib/raa pairing list
+raa --data-dir /var/lib/raa pairing confirm <待确认 id> --code 6WC-AP9
+```
+
+方向是相反的：**加入方输入邀请码，宿主方输入确认码**。两个码都不上线：
+邀请码经带外传递，确认码由两端各自从握手记录推导，只在屏幕上出现。
 
 中继节点需要**公网可达**（或双方都能访问）。目标机与中继之间是普通出向连接，所以双重 NAT 也没问题。
 

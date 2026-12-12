@@ -238,15 +238,18 @@ func (x *Reject) GetReason() string {
 // invite is a one-shot door key, not a business card, and anyone holding it can
 // attempt a pairing.
 type Invite struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Version       uint32                 `protobuf:"varint,1,opt,name=version,proto3" json:"version,omitempty"`
-	NodeId        string                 `protobuf:"bytes,2,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
-	PublicKey     []byte                 `protobuf:"bytes,3,opt,name=public_key,json=publicKey,proto3" json:"public_key,omitempty"`
-	Addresses     []string               `protobuf:"bytes,4,rep,name=addresses,proto3" json:"addresses,omitempty"`
-	Nonce         []byte                 `protobuf:"bytes,5,opt,name=nonce,proto3" json:"nonce,omitempty"`
-	ExpiresAt     int64                  `protobuf:"varint,6,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"` // unix seconds
-	ClusterId     string                 `protobuf:"bytes,7,opt,name=cluster_id,json=clusterId,proto3" json:"cluster_id,omitempty"`
-	Kind          string                 `protobuf:"bytes,8,opt,name=kind,proto3" json:"kind,omitempty"` // "friend" or "cluster"
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Version   uint32                 `protobuf:"varint,1,opt,name=version,proto3" json:"version,omitempty"`
+	NodeId    string                 `protobuf:"bytes,2,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	PublicKey []byte                 `protobuf:"bytes,3,opt,name=public_key,json=publicKey,proto3" json:"public_key,omitempty"`
+	Addresses []string               `protobuf:"bytes,4,rep,name=addresses,proto3" json:"addresses,omitempty"`
+	Nonce     []byte                 `protobuf:"bytes,5,opt,name=nonce,proto3" json:"nonce,omitempty"`
+	ExpiresAt int64                  `protobuf:"varint,6,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"` // unix seconds
+	ClusterId string                 `protobuf:"bytes,7,opt,name=cluster_id,json=clusterId,proto3" json:"cluster_id,omitempty"`
+	Kind      string                 `protobuf:"bytes,8,opt,name=kind,proto3" json:"kind,omitempty"` // "friend" or "cluster"
+	// id names this invite so the daemon can look it up without keeping the
+	// whole code in memory.
+	Id            string `protobuf:"bytes,9,opt,name=id,proto3" json:"id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -337,10 +340,19 @@ func (x *Invite) GetKind() string {
 	return ""
 }
 
+func (x *Invite) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
 // PairRequest proves the joiner holds the invite.
 type PairRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Proof         []byte                 `protobuf:"bytes,1,opt,name=proof,proto3" json:"proof,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Proof []byte                 `protobuf:"bytes,1,opt,name=proof,proto3" json:"proof,omitempty"`
+	// invite_id names which invite this handshake is for.
+	InviteId      string `protobuf:"bytes,2,opt,name=invite_id,json=inviteId,proto3" json:"invite_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -382,11 +394,21 @@ func (x *PairRequest) GetProof() []byte {
 	return nil
 }
 
+func (x *PairRequest) GetInviteId() string {
+	if x != nil {
+		return x.InviteId
+	}
+	return ""
+}
+
 // PairAccept proves the inviter holds it too, and states the relationship.
 type PairAccept struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Proof         []byte                 `protobuf:"bytes,1,opt,name=proof,proto3" json:"proof,omitempty"`
-	ClusterId     string                 `protobuf:"bytes,2,opt,name=cluster_id,json=clusterId,proto3" json:"cluster_id,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Proof     []byte                 `protobuf:"bytes,1,opt,name=proof,proto3" json:"proof,omitempty"`
+	ClusterId string                 `protobuf:"bytes,2,opt,name=cluster_id,json=clusterId,proto3" json:"cluster_id,omitempty"`
+	// pairing_id lets the operator confirm or reject this attempt from the
+	// console, without the pairing process owning a terminal.
+	PairingId     string `protobuf:"bytes,3,opt,name=pairing_id,json=pairingId,proto3" json:"pairing_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -431,6 +453,13 @@ func (x *PairAccept) GetProof() []byte {
 func (x *PairAccept) GetClusterId() string {
 	if x != nil {
 		return x.ClusterId
+	}
+	return ""
+}
+
+func (x *PairAccept) GetPairingId() string {
+	if x != nil {
+		return x.PairingId
 	}
 	return ""
 }
@@ -899,6 +928,7 @@ type StreamOpen struct {
 	//	*StreamOpen_ClusterSync
 	//	*StreamOpen_Punch
 	//	*StreamOpen_Relay
+	//	*StreamOpen_Pair
 	Kind          isStreamOpen_Kind `protobuf_oneof:"kind"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -977,6 +1007,15 @@ func (x *StreamOpen) GetRelay() *RelayOpen {
 	return nil
 }
 
+func (x *StreamOpen) GetPair() *PairRequest {
+	if x != nil {
+		if x, ok := x.Kind.(*StreamOpen_Pair); ok {
+			return x.Pair
+		}
+	}
+	return nil
+}
+
 type isStreamOpen_Kind interface {
 	isStreamOpen_Kind()
 }
@@ -997,6 +1036,10 @@ type StreamOpen_Relay struct {
 	Relay *RelayOpen `protobuf:"bytes,4,opt,name=relay,proto3,oneof"`
 }
 
+type StreamOpen_Pair struct {
+	Pair *PairRequest `protobuf:"bytes,5,opt,name=pair,proto3,oneof"`
+}
+
 func (*StreamOpen_Resource) isStreamOpen_Kind() {}
 
 func (*StreamOpen_ClusterSync) isStreamOpen_Kind() {}
@@ -1004,6 +1047,8 @@ func (*StreamOpen_ClusterSync) isStreamOpen_Kind() {}
 func (*StreamOpen_Punch) isStreamOpen_Kind() {}
 
 func (*StreamOpen_Relay) isStreamOpen_Kind() {}
+
+func (*StreamOpen_Pair) isStreamOpen_Kind() {}
 
 // RelayOpen asks a node to carry bytes between this peer and another one.
 //
@@ -1271,7 +1316,7 @@ const file_raa_v1_control_proto_rawDesc = "" +
 	"\x05nonce\x18\x04 \x01(\fR\x05nonce\x12\x14\n" +
 	"\x05proof\x18\x05 \x01(\fR\x05proof\" \n" +
 	"\x06Reject\x12\x16\n" +
-	"\x06reason\x18\x01 \x01(\tR\x06reason\"\xe0\x01\n" +
+	"\x06reason\x18\x01 \x01(\tR\x06reason\"\xf0\x01\n" +
 	"\x06Invite\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\rR\aversion\x12\x17\n" +
 	"\anode_id\x18\x02 \x01(\tR\x06nodeId\x12\x1d\n" +
@@ -1283,14 +1328,18 @@ const file_raa_v1_control_proto_rawDesc = "" +
 	"expires_at\x18\x06 \x01(\x03R\texpiresAt\x12\x1d\n" +
 	"\n" +
 	"cluster_id\x18\a \x01(\tR\tclusterId\x12\x12\n" +
-	"\x04kind\x18\b \x01(\tR\x04kind\"#\n" +
+	"\x04kind\x18\b \x01(\tR\x04kind\x12\x0e\n" +
+	"\x02id\x18\t \x01(\tR\x02id\"@\n" +
 	"\vPairRequest\x12\x14\n" +
-	"\x05proof\x18\x01 \x01(\fR\x05proof\"A\n" +
+	"\x05proof\x18\x01 \x01(\fR\x05proof\x12\x1b\n" +
+	"\tinvite_id\x18\x02 \x01(\tR\binviteId\"`\n" +
 	"\n" +
 	"PairAccept\x12\x14\n" +
 	"\x05proof\x18\x01 \x01(\fR\x05proof\x12\x1d\n" +
 	"\n" +
-	"cluster_id\x18\x02 \x01(\tR\tclusterId\"%\n" +
+	"cluster_id\x18\x02 \x01(\tR\tclusterId\x12\x1d\n" +
+	"\n" +
+	"pairing_id\x18\x03 \x01(\tR\tpairingId\"%\n" +
 	"\vPairConfirm\x12\x16\n" +
 	"\x06accept\x18\x01 \x01(\bR\x06accept\"4\n" +
 	"\n" +
@@ -1325,13 +1374,14 @@ const file_raa_v1_control_proto_rawDesc = "" +
 	"\x03sig\x18\b \x01(\fR\x03sig\x12\x0e\n" +
 	"\x02ts\x18\t \x01(\x03R\x02ts\";\n" +
 	"\vClusterSync\x12,\n" +
-	"\x06events\x18\x01 \x03(\v2\x14.raa.v1.ClusterEventR\x06events\"\xe3\x01\n" +
+	"\x06events\x18\x01 \x03(\v2\x14.raa.v1.ClusterEventR\x06events\"\x8e\x02\n" +
 	"\n" +
 	"StreamOpen\x122\n" +
 	"\bresource\x18\x01 \x01(\v2\x14.raa.v1.ResourceOpenH\x00R\bresource\x12?\n" +
 	"\fcluster_sync\x18\x02 \x01(\v2\x1a.raa.v1.ClusterSyncRequestH\x00R\vclusterSync\x12-\n" +
 	"\x05punch\x18\x03 \x01(\v2\x15.raa.v1.PunchRegisterH\x00R\x05punch\x12)\n" +
-	"\x05relay\x18\x04 \x01(\v2\x11.raa.v1.RelayOpenH\x00R\x05relayB\x06\n" +
+	"\x05relay\x18\x04 \x01(\v2\x11.raa.v1.RelayOpenH\x00R\x05relay\x12)\n" +
+	"\x04pair\x18\x05 \x01(\v2\x13.raa.v1.PairRequestH\x00R\x04pairB\x06\n" +
 	"\x04kind\"$\n" +
 	"\tRelayOpen\x12\x17\n" +
 	"\apeer_id\x18\x01 \x01(\tR\x06peerId\",\n" +
@@ -1387,13 +1437,14 @@ var file_raa_v1_control_proto_depIdxs = []int32{
 	17, // 2: raa.v1.StreamOpen.cluster_sync:type_name -> raa.v1.ClusterSyncRequest
 	15, // 3: raa.v1.StreamOpen.punch:type_name -> raa.v1.PunchRegister
 	14, // 4: raa.v1.StreamOpen.relay:type_name -> raa.v1.RelayOpen
-	11, // 5: raa.v1.ClusterSyncRequest.events:type_name -> raa.v1.ClusterEvent
-	11, // 6: raa.v1.ClusterSyncResponse.events:type_name -> raa.v1.ClusterEvent
-	7,  // [7:7] is the sub-list for method output_type
-	7,  // [7:7] is the sub-list for method input_type
-	7,  // [7:7] is the sub-list for extension type_name
-	7,  // [7:7] is the sub-list for extension extendee
-	0,  // [0:7] is the sub-list for field type_name
+	4,  // 5: raa.v1.StreamOpen.pair:type_name -> raa.v1.PairRequest
+	11, // 6: raa.v1.ClusterSyncRequest.events:type_name -> raa.v1.ClusterEvent
+	11, // 7: raa.v1.ClusterSyncResponse.events:type_name -> raa.v1.ClusterEvent
+	8,  // [8:8] is the sub-list for method output_type
+	8,  // [8:8] is the sub-list for method input_type
+	8,  // [8:8] is the sub-list for extension type_name
+	8,  // [8:8] is the sub-list for extension extendee
+	0,  // [0:8] is the sub-list for field type_name
 }
 
 func init() { file_raa_v1_control_proto_init() }
@@ -1406,6 +1457,7 @@ func file_raa_v1_control_proto_init() {
 		(*StreamOpen_ClusterSync)(nil),
 		(*StreamOpen_Punch)(nil),
 		(*StreamOpen_Relay)(nil),
+		(*StreamOpen_Pair)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

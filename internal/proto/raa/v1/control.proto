@@ -52,17 +52,25 @@ message Invite {
   int64 expires_at = 6; // unix seconds
   string cluster_id = 7;
   string kind = 8; // "friend" or "cluster"
+  // id names this invite so the daemon can look it up without keeping the
+  // whole code in memory.
+  string id = 9;
 }
 
 // PairRequest proves the joiner holds the invite.
 message PairRequest {
   bytes proof = 1;
+  // invite_id names which invite this handshake is for.
+  string invite_id = 2;
 }
 
 // PairAccept proves the inviter holds it too, and states the relationship.
 message PairAccept {
   bytes proof = 1;
   string cluster_id = 2;
+  // pairing_id lets the operator confirm or reject this attempt from the
+  // console, without the pairing process owning a terminal.
+  string pairing_id = 3;
 }
 
 // PairConfirm is sent by the joiner after a human compared the SAS.
@@ -136,8 +144,10 @@ message StreamOpen {
     ClusterSyncRequest cluster_sync = 2;
     PunchRegister punch = 3;
     RelayOpen relay = 4;
+    PairRequest pair = 5;
   }
 }
+
 
 // RelayOpen asks a node to carry bytes between this peer and another one.
 //

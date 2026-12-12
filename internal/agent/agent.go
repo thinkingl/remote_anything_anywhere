@@ -17,6 +17,7 @@ import (
 	"github.com/thinkingl/remote_anything_anywhere/internal/cluster"
 	"github.com/thinkingl/remote_anything_anywhere/internal/identity"
 	"github.com/thinkingl/remote_anything_anywhere/internal/node"
+	"github.com/thinkingl/remote_anything_anywhere/internal/pairing"
 	"github.com/thinkingl/remote_anything_anywhere/internal/peersync"
 	"github.com/thinkingl/remote_anything_anywhere/internal/policy"
 	raav1 "github.com/thinkingl/remote_anything_anywhere/internal/proto/raav1"
@@ -38,6 +39,10 @@ type Agent struct {
 	// punch tracks where each peer appears to come from, so two NATed nodes
 	// can find each other through this one.
 	punch punchRegistry
+
+	// Pairing handles invite-based pairing on the node's own listener, so a
+	// new node can join without stopping the service.
+	Pairing *pairing.Manager
 
 	relayHub  *relay.Hub
 	relayOnce sync.Once
@@ -143,6 +148,14 @@ func (a *Agent) handleStream(ctx context.Context, link transport.Link, stream tr
 	}
 	if req := opener.GetRelay(); req != nil {
 		a.handleRelay(ctx, link, stream, req)
+		return
+	}
+	if req := opener.GetPair(); req != nil {
+		if a.Pairing == nil {
+			_ = wire.WriteFrame(stream, &raav1.PairResult{Ok: false, Reason: "pairing is not enabled"})
+			return
+		}
+		a.Pairing.Handle(ctx, link, stream, req)
 		return
 	}
 	open := opener.GetResource()

@@ -47,6 +47,8 @@ const (
 // Treat it as a secret: it contains the nonce, and anyone who has it can
 // attempt a pairing. That is also why it expires and is single use.
 type Invite struct {
+	// ID names this invite inside the daemon that minted it.
+	ID        string
 	NodeID    identity.NodeID
 	PublicKey ed25519.PublicKey
 	Addresses []string
@@ -76,7 +78,12 @@ func NewInvite(id *identity.Identity, addrs []string, kind Kind, clusterID strin
 	if _, err := rand.Read(nonce); err != nil {
 		return nil, fmt.Errorf("pairing: generate nonce: %w", err)
 	}
+	inviteID := make([]byte, 8)
+	if _, err := rand.Read(inviteID); err != nil {
+		return nil, fmt.Errorf("pairing: generate invite id: %w", err)
+	}
 	return &Invite{
+		ID:        identity.EncodeBase32(inviteID),
 		NodeID:    id.ID,
 		PublicKey: id.Public,
 		Addresses: append([]string(nil), addrs...),
@@ -113,6 +120,7 @@ func (i *Invite) String() (string, error) {
 
 func (i *Invite) toProto() *raav1.Invite {
 	return &raav1.Invite{
+		Id:        i.ID,
 		Version:   InviteVersion,
 		NodeId:    i.NodeID.Raw(),
 		PublicKey: i.PublicKey,
@@ -170,7 +178,11 @@ func ParseInvite(s string) (*Invite, error) {
 	if kind != KindFriend && kind != KindCluster {
 		return nil, fmt.Errorf("pairing: invite has unknown kind %q", msg.GetKind())
 	}
+	if msg.GetId() == "" {
+		return nil, fmt.Errorf("pairing: invite has no id")
+	}
 	return &Invite{
+		ID:        msg.GetId(),
 		NodeID:    id,
 		PublicKey: pub,
 		Addresses: append([]string(nil), msg.GetAddresses()...),

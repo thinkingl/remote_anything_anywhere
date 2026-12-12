@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"strings"
@@ -131,6 +132,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return cmdInvite(layout, cmdArgs, stdout, stderr)
 	case "pair":
 		return cmdPair(layout, cmdArgs, stdout, stderr)
+	case "pairing":
+		return cmdPairing(layout, cmdArgs, stdout, stderr)
 	case "call":
 		return cmdCall(layout, cmdArgs, stdout, stderr)
 	case "sync":
@@ -199,6 +202,7 @@ func cmdServe(layout paths.Layout, cfg *config.Config, args []string, stdout, st
 	relayAddr := fs.String("relay", "", "relay node address; pre-establish relayed links to known peers")
 	forward := fs.String("forward", "", "local host:port to expose as a tunnel (e.g. 127.0.0.1:22)")
 	forwardID := fs.String("forward-id", "ssh", "resource id for --forward")
+	advertiseFlag := fs.String("advertise", "", "address(es) to put in invites, comma separated")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -295,7 +299,21 @@ func cmdServe(layout paths.Layout, cfg *config.Config, args []string, stdout, st
 		return 1
 	}
 
-	ag := &agent.Agent{Node: n, Registry: registry}
+	advertise := cfg.Advertise
+	if *advertiseFlag != "" {
+		advertise = strings.Split(*advertiseFlag, ",")
+	}
+	if len(advertise) == 0 {
+		host, port, splitErr := net.SplitHostPort(*listen)
+		if splitErr == nil && host != "0.0.0.0" && host != "::" {
+			advertise = []string{net.JoinHostPort(host, port)}
+		} else {
+			fmt.Fprintln(stderr, "raa: warning: set --advertise so invites carry a reachable address")
+		}
+	}
+
+	pairMgr := pairing.NewManager(n.ID, n.Store, n.ClusterID)
+	ag := &agent.Agent{Node: n, Registry: registry, Pairing: pairMgr}
 
 	quicSrv, err := transport.Listen(*listen, n.ID)
 	if err != nil {
@@ -325,10 +343,12 @@ func cmdServe(layout paths.Layout, cfg *config.Config, args []string, stdout, st
 		return 1
 	}
 	consoleSrv, err := console.Listen(console.Config{
-		Node:     n,
-		Registry: registry,
-		Version:  version,
-		Token:    token,
+		Node:      n,
+		Registry:  registry,
+		Version:   version,
+		Token:     token,
+		Pairing:   pairMgr,
+		Advertise: advertise,
 	}, *consoleAddr)
 	if err != nil {
 		fmt.Fprintf(stderr, "raa: %v\n", err)
@@ -427,119 +447,107 @@ func serveLinks(ctx context.Context, srv acceptor, n *node.Node, ag *agent.Agent
 func cmdInvite(layout paths.Layout, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("invite", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	listen := fs.String("listen", "127.0.0.1:7421", "address to listen on while waiting")
-	advertise := fs.String("advertise", "", "address to put in the invite (needed when listening on 0.0.0.0)")
+	kind := fs.String("kind", "cluster", "relationship to offer: friend or cluster")
 	ttl := fs.Duration("ttl", 30*time.Minute, "how long the invite stays valid")
-	kind := fs.String("kind", "friend", "relationship to offer: friend or cluster")
-	yes := fs.Bool("yes", false, "accept without prompting (for scripting)")
-	codeOut := fs.String("code-out", "", "write the invite code to this file instead of only printing it")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 
-	n, err := node.Open(layout, node.Options{})
+	base, token, err := consoleEndpoint(layout)
 	if err != nil {
 		fmt.Fprintf(stderr, "raa: %v\n", err)
 		return 1
 	}
-	defer n.Close()
+	body := fmt.Sprintf(`{"kind":%q,"ttl_seconds":%d}`, *kind, int64(ttl.Seconds()))
+	status, resp, err := consolePost(base+"/api/v1/pairing/invites", token, body)
+	if err != nil {
+		fmt.Fprintf(stderr, "raa: %v\n", err)
+		return 1
+	}
+	if status != http.StatusCreated {
+		fmt.Fprintf(stderr, "raa: invite failed: %v\n", resp)
+		return 1
+	}
+	code, _ := resp["code"].(string)
+	fmt.Fprintf(stdout, "invite (%s, expires %v):\n\n%s\n", *kind, resp["expires_at"], code)
+	fmt.Fprintln(stdout, "\nthe joining node runs: raa pair --code <code>")
+	fmt.Fprintln(stdout, "then confirm here with: raa pairing list / raa pairing confirm <id> --code <code shown by joiner>")
+	return 0
+}
 
-	quicSrv, err := transport.Listen(*listen, n.ID)
-	if err != nil {
-		fmt.Fprintf(stderr, "raa: %v\n", err)
-		return 1
+func cmdPairing(layout paths.Layout, args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprintln(stderr, "usage: raa pairing list | confirm <id> --code <code> | reject <id>")
+		return 2
 	}
-	defer quicSrv.Close()
-	tcpSrv, err := transport.ListenTCP(*listen, n.ID)
-	if err != nil {
-		fmt.Fprintf(stderr, "raa: %v\n", err)
-		return 1
-	}
-	defer tcpSrv.Close()
-
-	addr := *advertise
-	if addr == "" {
-		host, port, splitErr := net.SplitHostPort(quicSrv.Addr().String())
-		if splitErr != nil || host == "0.0.0.0" || host == "::" {
-			fmt.Fprintf(stderr, "raa: listening on %s is not reachable by peers; pass --advertise <host:port>\n", quicSrv.Addr())
-			return 2
-		}
-		addr = net.JoinHostPort(host, port)
-	}
-
-	inv, err := pairing.NewInvite(n.ID, []string{addr}, pairing.Kind(*kind), n.ClusterID, *ttl, time.Now())
-	if err != nil {
-		fmt.Fprintf(stderr, "raa: %v\n", err)
-		return 1
-	}
-	code, err := inv.String()
+	base, token, err := consoleEndpoint(layout)
 	if err != nil {
 		fmt.Fprintf(stderr, "raa: %v\n", err)
 		return 1
 	}
 
-	if *codeOut != "" {
-		if err := os.WriteFile(*codeOut, []byte(code), 0o600); err != nil {
-			fmt.Fprintf(stderr, "raa: write invite code: %v\n", err)
+	switch args[0] {
+	case "list":
+		status, resp, err := consoleGet(base+"/api/v1/pairing/pending", token)
+		if err != nil || status != http.StatusOK {
+			fmt.Fprintf(stderr, "raa: %v %v\n", err, resp)
 			return 1
 		}
-	}
-
-	fmt.Fprintf(stdout, "node_id:  %s\n", n.ID.ID)
-	fmt.Fprintf(stdout, "invite (%s, expires %s):\n\n%s\n\n",
-		inv.Kind, inv.ExpiresAt.Format(time.RFC3339), indent(code))
-	fmt.Fprintln(stdout, "waiting for the other side...")
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
-	confirm := promptConfirm(stdout, stderr)
-	if *yes {
-		confirm = func(string) (bool, error) { return true, nil }
-	}
-	// Accept on both transports: the joiner picks whichever its network
-	// allows, and the first successful pairing wins.
-	type outcome struct {
-		res pairing.Result
-		err error
-	}
-	raceCtx, cancelRace := context.WithCancel(ctx)
-	defer cancelRace()
-	results := make(chan outcome, 2)
-	cfg := pairing.Config{ID: n.ID, Store: n.Store, Confirm: confirm}
-	go func() {
-		r, e := pairing.Accept(raceCtx, cfg, quicSrv, inv)
-		results <- outcome{r, e}
-	}()
-	go func() {
-		r, e := pairing.Accept(raceCtx, cfg, tcpSrv, inv)
-		results <- outcome{r, e}
-	}()
-
-	var res pairing.Result
-	var acceptErr error
-	for i := 0; i < 2; i++ {
-		out := <-results
-		if out.err == nil {
-			res, acceptErr = out.res, nil
-			cancelRace()
-			break
+		list, _ := resp["pending"].([]any)
+		if len(list) == 0 {
+			fmt.Fprintln(stdout, "no pending pairings")
+			return 0
 		}
-		acceptErr = out.err
+		for _, item := range list {
+			m, _ := item.(map[string]any)
+			fmt.Fprintf(stdout, "%v  peer=%v  code=%v  kind=%v\n", m["id"], m["peer_id"], m["sas"], m["kind"])
+		}
+		return 0
+
+	case "confirm":
+		if len(args) < 2 {
+			fmt.Fprintln(stderr, "usage: raa pairing confirm <id> --code 6WC-AP9")
+			return 2
+		}
+		// The id comes first, so it must be taken before flag parsing: Go's
+		// flag package stops at the first non-flag argument.
+		id := args[1]
+		fs := flag.NewFlagSet("pairing confirm", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		code := fs.String("code", "", "the code shown on the joining node")
+		if err := fs.Parse(args[2:]); err != nil {
+			return 2
+		}
+		body := fmt.Sprintf(`{"code":%q}`, *code)
+		status, resp, err := consolePost(base+"/api/v1/pairing/pending/"+id+"/confirm", token, body)
+		if err != nil || status != http.StatusOK {
+			fmt.Fprintf(stderr, "raa: confirm failed: %v %v\n", err, resp)
+			return 1
+		}
+		fmt.Fprintln(stdout, "confirmed")
+		return 0
+
+	case "reject":
+		if len(args) < 2 {
+			fmt.Fprintln(stderr, "usage: raa pairing reject <id>")
+			return 2
+		}
+		status, resp, err := consolePost(base+"/api/v1/pairing/pending/"+args[1]+"/reject", token, "{}")
+		if err != nil || status != http.StatusOK {
+			fmt.Fprintf(stderr, "raa: reject failed: %v %v\n", err, resp)
+			return 1
+		}
+		fmt.Fprintln(stdout, "rejected")
+		return 0
 	}
-	if acceptErr != nil && res.Peer.NodeID == "" {
-		fmt.Fprintf(stderr, "raa: %v\n", acceptErr)
-		return 1
-	}
-	fmt.Fprintf(stdout, "\npaired with %s (%s)\n", res.Peer.NodeID, res.Peer.Relation)
-	return 0
+	fmt.Fprintf(stderr, "raa: unknown pairing command %q\n", args[0])
+	return 2
 }
 
 func cmdPair(layout paths.Layout, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("pair", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	code := fs.String("code", "", "invite code (omit to read it from stdin)")
-	yes := fs.Bool("yes", false, "accept without prompting (for scripting)")
 	mode := fs.String("transport", "auto", "quic, tcp or auto")
 	timeout := fs.Duration("timeout", 10*time.Minute, "overall timeout")
 	if err := fs.Parse(args); err != nil {
@@ -564,17 +572,17 @@ func cmdPair(layout paths.Layout, args []string, stdout, stderr io.Writer) int {
 		text = line
 	}
 
-	confirm := promptConfirm(stdout, stderr)
-	if *yes {
-		confirm = func(string) (bool, error) { return true, nil }
-	}
-
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
 
-	res, err := pairing.Join(ctx, pairing.Config{
-		ID: n.ID, Store: n.Store, Confirm: confirm, Transport: transport.Mode(*mode),
-	}, text)
+	// The confirmation happens on the other side: this node shows the code and
+	// waits, which is why there is no prompt here.
+	res, err := pairing.JoinVia(ctx, pairing.Config{
+		ID: n.ID, Store: n.Store, Transport: transport.Mode(*mode),
+	}, text, func(sas string) {
+		fmt.Fprintf(stdout, "\n  confirmation code:  %s\n", sas)
+		fmt.Fprintln(stdout, "  ask the other side to enter this code, then wait...")
+	})
 	if err != nil {
 		fmt.Fprintf(stderr, "raa: %v\n", err)
 		return 1

@@ -416,3 +416,116 @@ func awaitAck(stream interface {
 	var ack raav1.PairResult
 	_ = wire.ReadFrame(stream, &ack)
 }
+
+// JoinVia pairs with a daemon that serves pairing on its main listener.
+//
+// The confirmation happens on the inviter's side: this side displays the code
+// and waits. Nothing is confirmed here, and the code never travels.
+func JoinVia(ctx context.Context, cfg Config, inviteText string, onSAS func(string)) (Result, error) {
+	if cfg.ID == nil || cfg.Store == nil {
+		return Result{}, errors.New("pairing: config needs an identity and a store")
+	}
+	inv, err := ParseInvite(inviteText)
+	if err != nil {
+		return Result{}, err
+	}
+	if inv.Expired(cfg.now()) {
+		return Result{}, fmt.Errorf("pairing: the invite expired at %s", inv.ExpiresAt.Format(time.RFC3339))
+	}
+	if inv.NodeID == cfg.ID.ID {
+		return Result{}, fmt.Errorf("pairing: that invite belongs to this node")
+	}
+
+	link, addr, err := dialAny(ctx, inv.Addresses, cfg.ID, cfg.transportMode())
+	if err != nil {
+		return Result{}, err
+	}
+	defer link.Close()
+
+	peer := link.PeerInfo()
+	if peer.NodeID != inv.NodeID || !bytes.Equal(peer.PublicKey, inv.PublicKey) {
+		return Result{}, fmt.Errorf("pairing: connected to %s, but the invite names %s", peer.NodeID, inv.NodeID)
+	}
+
+	stream, err := link.OpenStream(ctx)
+	if err != nil {
+		return Result{}, fmt.Errorf("pairing: open stream: %w", err)
+	}
+	defer stream.Close()
+	_ = stream.SetDeadline(cfg.now().Add(streamTimeout))
+
+	req := &raav1.PairRequest{
+		InviteId: inv.ID,
+		Proof:    openProof(inv.Nonce, cfg.ID.ID, cfg.ID.Public),
+	}
+	if err := wire.WriteFrame(stream, &raav1.StreamOpen{
+		Kind: &raav1.StreamOpen_Pair{Pair: req},
+	}); err != nil {
+		return Result{}, fmt.Errorf("pairing: write request: %w", err)
+	}
+
+	var accept raav1.PairAccept
+	if err := wire.ReadFrame(stream, &accept); err != nil {
+		return Result{}, fmt.Errorf("pairing: read accept: %w", err)
+	}
+	want := ackProof(inv.Nonce, inv.NodeID, inv.PublicKey, cfg.ID.ID, cfg.ID.Public)
+	if !hmac.Equal(accept.GetProof(), want) {
+		return Result{}, fmt.Errorf("%w: the inviter does not hold the invite", ErrDeclined)
+	}
+
+	sas := SAS(inv.Nonce, inv.NodeID, inv.PublicKey, cfg.ID.ID, cfg.ID.Public)
+	if onSAS != nil {
+		onSAS(sas)
+	}
+
+	var sync raav1.ClusterSync
+	if err := wire.ReadFrame(stream, &sync); err != nil {
+		return Result{}, fmt.Errorf("pairing: read cluster log: %w", err)
+	}
+	var result raav1.PairResult
+	if err := wire.ReadFrame(stream, &result); err != nil {
+		return Result{}, fmt.Errorf("pairing: read result: %w", err)
+	}
+	if !result.GetOk() {
+		return Result{}, fmt.Errorf("%w: %s", ErrDeclined, result.GetReason())
+	}
+
+	peerRecord := store.Peer{
+		NodeID:    inv.NodeID,
+		PublicKey: inv.PublicKey,
+		ClusterID: accept.GetClusterId(),
+		Relation:  relationFor(inv.Kind),
+		LastAddr:  addr,
+	}
+	if err := recordPeer(cfg, peerRecord, "joiner"); err != nil {
+		return Result{}, err
+	}
+
+	if inv.Kind == KindCluster {
+		events := fromProtoEvents(sync.GetEvents())
+		if len(events) > 0 {
+			members, err := cluster.Verify(events)
+			if err != nil {
+				return Result{}, fmt.Errorf("pairing: %w", err)
+			}
+			if err := cfg.Store.InsertClusterEvents(events); err != nil {
+				return Result{}, err
+			}
+			if err := cfg.Store.SetState(store.StateClusterID, events[0].ClusterID); err != nil {
+				return Result{}, err
+			}
+			if err := peersync.RecordMembers(cfg.Store, events[0].ClusterID, members, cfg.ID.ID); err != nil {
+				return Result{}, err
+			}
+		}
+	}
+	return Result{Peer: peerRecord, SAS: sas}, nil
+}
+
+func fromProtoEvents(in []*raav1.ClusterEvent) []store.ClusterEvent {
+	out := make([]store.ClusterEvent, 0, len(in))
+	for _, e := range in {
+		out = append(out, fromProtoEvent(e))
+	}
+	return out
+}
