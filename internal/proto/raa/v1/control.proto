@@ -149,7 +149,15 @@ message StreamOpen {
     RelayOpen relay = 4;
     PairRequest pair = 5;
     InfoRequest info = 6;
+    InfoPush push = 7;
   }
+}
+
+// InfoPush lets a node that cannot be dialled still be visible: it reports its
+// own manifest to the relay, which caches it for the cluster view.
+message InfoPush {
+  string node_id = 1;
+  repeated InfoResource resources = 2;
 }
 
 // InfoRequest asks a peer to describe itself: the cluster view is built from

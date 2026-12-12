@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/thinkingl/remote_anything_anywhere/internal/cluster"
+	"github.com/thinkingl/remote_anything_anywhere/internal/clusterinfo"
 	"github.com/thinkingl/remote_anything_anywhere/internal/identity"
 	"github.com/thinkingl/remote_anything_anywhere/internal/node"
 	"github.com/thinkingl/remote_anything_anywhere/internal/pairing"
@@ -43,6 +44,10 @@ type Agent struct {
 	// Pairing handles invite-based pairing on the node's own listener, so a
 	// new node can join without stopping the service.
 	Pairing *pairing.Manager
+
+	// Collector receives manifests that peers push to this node. It is how a
+	// node the relay cannot dial still appears in the cluster view.
+	Collector *clusterinfo.Aggregator
 
 	relayHub  *relay.Hub
 	relayOnce sync.Once
@@ -154,6 +159,10 @@ func (a *Agent) handleStream(ctx context.Context, link transport.Link, stream tr
 		a.handleInfo(stream)
 		return
 	}
+	if push := opener.GetPush(); push != nil {
+		a.handleInfoPush(link, stream, push)
+		return
+	}
 	if req := opener.GetPair(); req != nil {
 		if a.Pairing == nil {
 			_ = wire.WriteFrame(stream, &raav1.PairResult{Ok: false, Reason: "pairing is not enabled"})
@@ -234,6 +243,36 @@ func (a *Agent) handleRelay(ctx context.Context, link transport.Link, stream tra
 		return
 	}
 	a.record(self, "net.data", "ok", targetID.Raw())
+}
+
+// handleInfoPush stores a manifest a peer reported about itself.
+func (a *Agent) handleInfoPush(link transport.Link, stream transport.Stream, push *raav1.InfoPush) {
+	if a.Collector == nil {
+		return
+	}
+	peer := link.PeerInfo().NodeID
+	if push.GetNodeId() != peer.Raw() {
+		// A peer may only describe itself.
+		return
+	}
+	if _, err := a.Node.Store.GetPeer(peer); err != nil {
+		return
+	}
+	out := make([]resource.Manifest, 0, len(push.GetResources()))
+	for _, r := range push.GetResources() {
+		out = append(out, resource.Manifest{
+			ID: r.GetId(), Kind: r.GetKind(), Title: r.GetTitle(),
+			Visibility: resource.Visibility(r.GetVisibility()),
+			Operations: r.GetOperations(), Params: r.GetParams(),
+		})
+	}
+	if os.Getenv("RAA_DEBUG") != "" {
+		fmt.Fprintf(os.Stderr, "push: received from %s (%d resources)\n", peer, len(out))
+	}
+	a.Collector.Push(peer, out)
+	// Acknowledge, so the sender can be sure the write landed before it
+	// closes the connection.
+	_ = wire.WriteFrame(stream, &raav1.InfoReply{NodeId: a.Node.ID.ID.Raw()})
 }
 
 // handleInfo answers a peer's request for this node's resource manifest.

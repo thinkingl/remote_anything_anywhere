@@ -331,7 +331,7 @@ func cmdServe(layout paths.Layout, cfg *config.Config, args []string, stdout, st
 
 	pairMgr := pairing.NewManager(n.ID, n.Store, n.ClusterID)
 	agg := clusterinfo.New(n.ID, n.Store, registry, *relayAddr)
-	ag := &agent.Agent{Node: n, Registry: registry, Pairing: pairMgr}
+	ag := &agent.Agent{Node: n, Registry: registry, Pairing: pairMgr, Collector: agg}
 
 	quicSrv, err := transport.Listen(*listen, n.ID)
 	if err != nil {
@@ -388,6 +388,8 @@ func cmdServe(layout paths.Layout, cfg *config.Config, args []string, stdout, st
 	fmt.Fprintf(stdout, "listening on %s (quic + tcp)\n", quicSrv.Addr())
 	fmt.Fprintf(stdout, "console:  http://%s\n", consoleSrv.Addr())
 
+	go pushInfoLoop(ctx, n, registry, agg)
+
 	if *relayAddr != "" {
 		peers, err := n.Store.ListPeers()
 		if err != nil {
@@ -407,6 +409,57 @@ func cmdServe(layout paths.Layout, cfg *config.Config, args []string, stdout, st
 	// until a signal arrives, or the listeners vanish immediately.
 	<-ctx.Done()
 	return 0
+}
+
+// pushInfoLoop reports this node's manifest to the relay, so members that the
+// relay cannot dial still show up in its cluster view.
+func pushInfoLoop(ctx context.Context, n *node.Node, registry *resource.Registry, agg *clusterinfo.Aggregator) {
+	ticker := time.NewTicker(10 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		addr := agg.RelayAddr()
+		if addr == "" {
+			continue
+		}
+		dctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		link, err := transport.Dial(dctx, addr, n.ID)
+		if err != nil {
+			if os.Getenv("RAA_DEBUG") != "" {
+				fmt.Fprintf(os.Stderr, "push: dial %s: %v\n", addr, err)
+			}
+			cancel()
+			continue
+		}
+		push := &raav1.InfoPush{NodeId: n.ID.ID.Raw()}
+		for _, m := range registry.Manifests() {
+			push.Resources = append(push.Resources, &raav1.InfoResource{
+				Id: m.ID, Kind: m.Kind, Title: m.Title,
+				Visibility: string(m.Visibility), Operations: m.Operations, Params: m.Params,
+			})
+		}
+		if os.Getenv("RAA_DEBUG") != "" {
+			fmt.Fprintf(os.Stderr, "push: sending to %s (%d resources)\n", addr, len(registry.Manifests()))
+		}
+		if stream, err := link.OpenStream(dctx); err == nil {
+			_ = stream.SetDeadline(time.Now().Add(2 * time.Second))
+			if err := wire.WriteFrame(stream, &raav1.StreamOpen{
+				Kind: &raav1.StreamOpen_Push{Push: push},
+			}); err == nil {
+				// Wait for the acknowledgement: closing the connection with
+				// the frame still in flight drops it.
+				var ack raav1.InfoReply
+				_ = wire.ReadFrame(stream, &ack)
+			}
+			_ = stream.Close()
+		}
+		link.Close()
+		cancel()
+	}
 }
 
 // relayLoop keeps a relayed link to one peer alive.

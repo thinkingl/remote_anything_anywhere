@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -17,6 +18,13 @@ import (
 	"github.com/thinkingl/remote_anything_anywhere/internal/store"
 	"github.com/thinkingl/remote_anything_anywhere/internal/transport"
 	"github.com/thinkingl/remote_anything_anywhere/internal/wire"
+)
+
+const (
+	// fetchTimeout bounds one peer's info exchange, relay wait included.
+	fetchTimeout = 3 * time.Second
+	// pushTTL bounds how long a pushed manifest is trusted.
+	pushTTL = 30 * time.Second
 )
 
 // NodeInfo is one node as the console sees it.
@@ -34,13 +42,21 @@ type Aggregator struct {
 	ID       *identity.Identity
 	Store    *store.Store
 	Registry *resource.Registry
-	// Relay reaches members that cannot be dialled directly.
-	Relay string
+	// relay reaches members that cannot be dialled directly. It may be
+	// configured or discovered; always read it through RelayAddr.
+
 	// TTL bounds how stale a cached answer may be.
 	TTL time.Duration
 
-	mu    sync.Mutex
-	cache map[string]cached
+	mu     sync.Mutex
+	cache  map[string]cached
+	pushes map[string]pushEntry
+	relay  string
+}
+
+type pushEntry struct {
+	resources []resource.Manifest
+	at        time.Time
 }
 
 type cached struct {
@@ -50,7 +66,10 @@ type cached struct {
 
 // New returns an aggregator.
 func New(id *identity.Identity, st *store.Store, reg *resource.Registry, relay string) *Aggregator {
-	return &Aggregator{ID: id, Store: st, Registry: reg, Relay: relay, TTL: 5 * time.Second, cache: map[string]cached{}}
+	return &Aggregator{
+		ID: id, Store: st, Registry: reg, relay: relay, TTL: 5 * time.Second,
+		cache: map[string]cached{}, pushes: map[string]pushEntry{},
+	}
 }
 
 // Snapshot returns the local node plus every cluster member.
@@ -109,6 +128,21 @@ func (a *Aggregator) lookup(ctx context.Context, p store.Peer, now time.Time) No
 	}
 
 	info := NodeInfo{NodeID: p.NodeID, Alias: p.Alias}
+
+	// A pushed manifest is how a node behind NAT stays visible: the relay
+	// cannot dial it, but it can read what that node reported.
+	a.mu.Lock()
+	push, pushed := a.pushes[p.NodeID.Raw()]
+	a.mu.Unlock()
+	if pushed && now.Sub(push.at) < pushTTL {
+		info.Reachable = true
+		info.Resources = push.resources
+		a.mu.Lock()
+		a.cache[p.NodeID.Raw()] = cached{info: info, at: now}
+		a.mu.Unlock()
+		return info
+	}
+
 	resources, err := a.fetch(ctx, p)
 	if err != nil {
 		info.Reachable = false
@@ -125,7 +159,43 @@ func (a *Aggregator) lookup(ctx context.Context, p store.Peer, now time.Time) No
 	return info
 }
 
+// Push records a manifest a peer reported about itself.
+func (a *Aggregator) Push(nodeID identity.NodeID, resources []resource.Manifest) {
+	a.mu.Lock()
+	a.pushes[nodeID.Raw()] = pushEntry{resources: resources, at: time.Now()}
+	a.mu.Unlock()
+	// The pushed data is fresher than any cached failure.
+	a.mu.Lock()
+	delete(a.cache, nodeID.Raw())
+	a.mu.Unlock()
+}
+
+// RelayAddr returns the relay in use, which may have been discovered.
+func (a *Aggregator) RelayAddr() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.relay
+}
+
+// SetRelayIfEmpty adopts a discovered relay address.
+func (a *Aggregator) SetRelayIfEmpty(addr string) {
+	if addr == "" {
+		return
+	}
+	a.mu.Lock()
+	if a.relay == "" {
+		a.relay = addr
+	}
+	a.mu.Unlock()
+}
+
 func (a *Aggregator) fetch(ctx context.Context, p store.Peer) ([]resource.Manifest, error) {
+	// Bound the whole attempt: a relay fallback that waits for a pairing can
+	// otherwise hold the console request open for tens of seconds per peer.
+	fctx, cancel := context.WithTimeout(ctx, fetchTimeout)
+	defer cancel()
+	ctx = fctx
+
 	link, err := a.dial(ctx, p)
 	if err != nil {
 		return nil, err
@@ -150,6 +220,16 @@ func (a *Aggregator) fetch(ctx context.Context, p store.Peer) ([]resource.Manife
 	}
 	if reply.GetNodeId() != p.NodeID.Raw() {
 		return nil, errors.New("clusterinfo: peer answered with another identity")
+	}
+
+	// Discovering the public entry here means a node needs no --relay flag:
+	// the first successful fetch tells it where the cluster's entry is.
+	for _, r := range reply.GetResources() {
+		if r.GetKind() == "net.public-entry" {
+			if addr := r.GetParams()["addresses"]; addr != "" {
+				a.SetRelayIfEmpty(strings.Split(addr, ",")[0])
+			}
+		}
 	}
 
 	out := make([]resource.Manifest, 0, len(reply.GetResources()))
@@ -177,8 +257,8 @@ func (a *Aggregator) dial(ctx context.Context, p store.Peer) (transport.Link, er
 		}
 		lastErr = err
 	}
-	if a.Relay != "" {
-		link, err := transport.DialRelay(ctx, a.Relay, a.ID, p.NodeID)
+	if relay := a.RelayAddr(); relay != "" {
+		link, err := transport.DialRelay(ctx, relay, a.ID, p.NodeID)
 		if err == nil {
 			return link, nil
 		}
