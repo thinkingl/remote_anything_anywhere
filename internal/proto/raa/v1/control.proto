@@ -150,7 +150,31 @@ message StreamOpen {
     PairRequest pair = 5;
     InfoRequest info = 6;
     InfoPush push = 7;
+    ManageRequest manage = 8;
   }
+}
+
+// ManageRequest asks a node to change itself. Upgrading is one operation here
+// rather than a special case: remote management is the general mechanism.
+message ManageRequest {
+  string op = 1;      // "upgrade"
+  string version = 2; // target version, for the audit trail
+  string sha256 = 3;  // digest of the artifact that follows
+  int64 size = 4;
+}
+
+// ManageChunk carries the artifact. It is chunked because a binary is far
+// larger than one frame.
+message ManageChunk {
+  bytes data = 1;
+  bool last = 2;
+}
+
+message ManageReply {
+  bool ok = 1;
+  string error = 2;
+  // detail explains what actually happened: installed, staged, restart needed.
+  string detail = 3;
 }
 
 // InfoPush lets a node that cannot be dialled still be visible: it reports its
@@ -179,6 +203,9 @@ message InfoResource {
 message InfoReply {
   string node_id = 1;
   repeated InfoResource resources = 2;
+  string version = 6;
+  string goos = 7;
+  string goarch = 8;
   string node_name = 3;
   string cluster_name = 4;
   int64 cluster_name_at = 5;

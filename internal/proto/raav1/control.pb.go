@@ -941,6 +941,7 @@ type StreamOpen struct {
 	//	*StreamOpen_Pair
 	//	*StreamOpen_Info
 	//	*StreamOpen_Push
+	//	*StreamOpen_Manage
 	Kind          isStreamOpen_Kind `protobuf_oneof:"kind"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1046,6 +1047,15 @@ func (x *StreamOpen) GetPush() *InfoPush {
 	return nil
 }
 
+func (x *StreamOpen) GetManage() *ManageRequest {
+	if x != nil {
+		if x, ok := x.Kind.(*StreamOpen_Manage); ok {
+			return x.Manage
+		}
+	}
+	return nil
+}
+
 type isStreamOpen_Kind interface {
 	isStreamOpen_Kind()
 }
@@ -1078,6 +1088,10 @@ type StreamOpen_Push struct {
 	Push *InfoPush `protobuf:"bytes,7,opt,name=push,proto3,oneof"`
 }
 
+type StreamOpen_Manage struct {
+	Manage *ManageRequest `protobuf:"bytes,8,opt,name=manage,proto3,oneof"`
+}
+
 func (*StreamOpen_Resource) isStreamOpen_Kind() {}
 
 func (*StreamOpen_ClusterSync) isStreamOpen_Kind() {}
@@ -1091,6 +1105,193 @@ func (*StreamOpen_Pair) isStreamOpen_Kind() {}
 func (*StreamOpen_Info) isStreamOpen_Kind() {}
 
 func (*StreamOpen_Push) isStreamOpen_Kind() {}
+
+func (*StreamOpen_Manage) isStreamOpen_Kind() {}
+
+// ManageRequest asks a node to change itself. Upgrading is one operation here
+// rather than a special case: remote management is the general mechanism.
+type ManageRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Op            string                 `protobuf:"bytes,1,opt,name=op,proto3" json:"op,omitempty"`           // "upgrade"
+	Version       string                 `protobuf:"bytes,2,opt,name=version,proto3" json:"version,omitempty"` // target version, for the audit trail
+	Sha256        string                 `protobuf:"bytes,3,opt,name=sha256,proto3" json:"sha256,omitempty"`   // digest of the artifact that follows
+	Size          int64                  `protobuf:"varint,4,opt,name=size,proto3" json:"size,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ManageRequest) Reset() {
+	*x = ManageRequest{}
+	mi := &file_raa_v1_control_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ManageRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ManageRequest) ProtoMessage() {}
+
+func (x *ManageRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_raa_v1_control_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ManageRequest.ProtoReflect.Descriptor instead.
+func (*ManageRequest) Descriptor() ([]byte, []int) {
+	return file_raa_v1_control_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *ManageRequest) GetOp() string {
+	if x != nil {
+		return x.Op
+	}
+	return ""
+}
+
+func (x *ManageRequest) GetVersion() string {
+	if x != nil {
+		return x.Version
+	}
+	return ""
+}
+
+func (x *ManageRequest) GetSha256() string {
+	if x != nil {
+		return x.Sha256
+	}
+	return ""
+}
+
+func (x *ManageRequest) GetSize() int64 {
+	if x != nil {
+		return x.Size
+	}
+	return 0
+}
+
+// ManageChunk carries the artifact. It is chunked because a binary is far
+// larger than one frame.
+type ManageChunk struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Data          []byte                 `protobuf:"bytes,1,opt,name=data,proto3" json:"data,omitempty"`
+	Last          bool                   `protobuf:"varint,2,opt,name=last,proto3" json:"last,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ManageChunk) Reset() {
+	*x = ManageChunk{}
+	mi := &file_raa_v1_control_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ManageChunk) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ManageChunk) ProtoMessage() {}
+
+func (x *ManageChunk) ProtoReflect() protoreflect.Message {
+	mi := &file_raa_v1_control_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ManageChunk.ProtoReflect.Descriptor instead.
+func (*ManageChunk) Descriptor() ([]byte, []int) {
+	return file_raa_v1_control_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *ManageChunk) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+func (x *ManageChunk) GetLast() bool {
+	if x != nil {
+		return x.Last
+	}
+	return false
+}
+
+type ManageReply struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Ok    bool                   `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
+	Error string                 `protobuf:"bytes,2,opt,name=error,proto3" json:"error,omitempty"`
+	// detail explains what actually happened: installed, staged, restart needed.
+	Detail        string `protobuf:"bytes,3,opt,name=detail,proto3" json:"detail,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ManageReply) Reset() {
+	*x = ManageReply{}
+	mi := &file_raa_v1_control_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ManageReply) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ManageReply) ProtoMessage() {}
+
+func (x *ManageReply) ProtoReflect() protoreflect.Message {
+	mi := &file_raa_v1_control_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ManageReply.ProtoReflect.Descriptor instead.
+func (*ManageReply) Descriptor() ([]byte, []int) {
+	return file_raa_v1_control_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *ManageReply) GetOk() bool {
+	if x != nil {
+		return x.Ok
+	}
+	return false
+}
+
+func (x *ManageReply) GetError() string {
+	if x != nil {
+		return x.Error
+	}
+	return ""
+}
+
+func (x *ManageReply) GetDetail() string {
+	if x != nil {
+		return x.Detail
+	}
+	return ""
+}
 
 // InfoPush lets a node that cannot be dialled still be visible: it reports its
 // own manifest to the relay, which caches it for the cluster view.
@@ -1107,7 +1308,7 @@ type InfoPush struct {
 
 func (x *InfoPush) Reset() {
 	*x = InfoPush{}
-	mi := &file_raa_v1_control_proto_msgTypes[14]
+	mi := &file_raa_v1_control_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1119,7 +1320,7 @@ func (x *InfoPush) String() string {
 func (*InfoPush) ProtoMessage() {}
 
 func (x *InfoPush) ProtoReflect() protoreflect.Message {
-	mi := &file_raa_v1_control_proto_msgTypes[14]
+	mi := &file_raa_v1_control_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1132,7 +1333,7 @@ func (x *InfoPush) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InfoPush.ProtoReflect.Descriptor instead.
 func (*InfoPush) Descriptor() ([]byte, []int) {
-	return file_raa_v1_control_proto_rawDescGZIP(), []int{14}
+	return file_raa_v1_control_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *InfoPush) GetNodeId() string {
@@ -1180,7 +1381,7 @@ type InfoRequest struct {
 
 func (x *InfoRequest) Reset() {
 	*x = InfoRequest{}
-	mi := &file_raa_v1_control_proto_msgTypes[15]
+	mi := &file_raa_v1_control_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1192,7 +1393,7 @@ func (x *InfoRequest) String() string {
 func (*InfoRequest) ProtoMessage() {}
 
 func (x *InfoRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_raa_v1_control_proto_msgTypes[15]
+	mi := &file_raa_v1_control_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1205,7 +1406,7 @@ func (x *InfoRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InfoRequest.ProtoReflect.Descriptor instead.
 func (*InfoRequest) Descriptor() ([]byte, []int) {
-	return file_raa_v1_control_proto_rawDescGZIP(), []int{15}
+	return file_raa_v1_control_proto_rawDescGZIP(), []int{18}
 }
 
 type InfoResource struct {
@@ -1222,7 +1423,7 @@ type InfoResource struct {
 
 func (x *InfoResource) Reset() {
 	*x = InfoResource{}
-	mi := &file_raa_v1_control_proto_msgTypes[16]
+	mi := &file_raa_v1_control_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1234,7 +1435,7 @@ func (x *InfoResource) String() string {
 func (*InfoResource) ProtoMessage() {}
 
 func (x *InfoResource) ProtoReflect() protoreflect.Message {
-	mi := &file_raa_v1_control_proto_msgTypes[16]
+	mi := &file_raa_v1_control_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1247,7 +1448,7 @@ func (x *InfoResource) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InfoResource.ProtoReflect.Descriptor instead.
 func (*InfoResource) Descriptor() ([]byte, []int) {
-	return file_raa_v1_control_proto_rawDescGZIP(), []int{16}
+	return file_raa_v1_control_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *InfoResource) GetId() string {
@@ -1296,6 +1497,9 @@ type InfoReply struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	NodeId        string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
 	Resources     []*InfoResource        `protobuf:"bytes,2,rep,name=resources,proto3" json:"resources,omitempty"`
+	Version       string                 `protobuf:"bytes,6,opt,name=version,proto3" json:"version,omitempty"`
+	Goos          string                 `protobuf:"bytes,7,opt,name=goos,proto3" json:"goos,omitempty"`
+	Goarch        string                 `protobuf:"bytes,8,opt,name=goarch,proto3" json:"goarch,omitempty"`
 	NodeName      string                 `protobuf:"bytes,3,opt,name=node_name,json=nodeName,proto3" json:"node_name,omitempty"`
 	ClusterName   string                 `protobuf:"bytes,4,opt,name=cluster_name,json=clusterName,proto3" json:"cluster_name,omitempty"`
 	ClusterNameAt int64                  `protobuf:"varint,5,opt,name=cluster_name_at,json=clusterNameAt,proto3" json:"cluster_name_at,omitempty"`
@@ -1305,7 +1509,7 @@ type InfoReply struct {
 
 func (x *InfoReply) Reset() {
 	*x = InfoReply{}
-	mi := &file_raa_v1_control_proto_msgTypes[17]
+	mi := &file_raa_v1_control_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1317,7 +1521,7 @@ func (x *InfoReply) String() string {
 func (*InfoReply) ProtoMessage() {}
 
 func (x *InfoReply) ProtoReflect() protoreflect.Message {
-	mi := &file_raa_v1_control_proto_msgTypes[17]
+	mi := &file_raa_v1_control_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1330,7 +1534,7 @@ func (x *InfoReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InfoReply.ProtoReflect.Descriptor instead.
 func (*InfoReply) Descriptor() ([]byte, []int) {
-	return file_raa_v1_control_proto_rawDescGZIP(), []int{17}
+	return file_raa_v1_control_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *InfoReply) GetNodeId() string {
@@ -1345,6 +1549,27 @@ func (x *InfoReply) GetResources() []*InfoResource {
 		return x.Resources
 	}
 	return nil
+}
+
+func (x *InfoReply) GetVersion() string {
+	if x != nil {
+		return x.Version
+	}
+	return ""
+}
+
+func (x *InfoReply) GetGoos() string {
+	if x != nil {
+		return x.Goos
+	}
+	return ""
+}
+
+func (x *InfoReply) GetGoarch() string {
+	if x != nil {
+		return x.Goarch
+	}
+	return ""
 }
 
 func (x *InfoReply) GetNodeName() string {
@@ -1381,7 +1606,7 @@ type RelayOpen struct {
 
 func (x *RelayOpen) Reset() {
 	*x = RelayOpen{}
-	mi := &file_raa_v1_control_proto_msgTypes[18]
+	mi := &file_raa_v1_control_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1393,7 +1618,7 @@ func (x *RelayOpen) String() string {
 func (*RelayOpen) ProtoMessage() {}
 
 func (x *RelayOpen) ProtoReflect() protoreflect.Message {
-	mi := &file_raa_v1_control_proto_msgTypes[18]
+	mi := &file_raa_v1_control_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1406,7 +1631,7 @@ func (x *RelayOpen) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RelayOpen.ProtoReflect.Descriptor instead.
 func (*RelayOpen) Descriptor() ([]byte, []int) {
-	return file_raa_v1_control_proto_rawDescGZIP(), []int{18}
+	return file_raa_v1_control_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *RelayOpen) GetPeerId() string {
@@ -1427,7 +1652,7 @@ type PunchRegister struct {
 
 func (x *PunchRegister) Reset() {
 	*x = PunchRegister{}
-	mi := &file_raa_v1_control_proto_msgTypes[19]
+	mi := &file_raa_v1_control_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1439,7 +1664,7 @@ func (x *PunchRegister) String() string {
 func (*PunchRegister) ProtoMessage() {}
 
 func (x *PunchRegister) ProtoReflect() protoreflect.Message {
-	mi := &file_raa_v1_control_proto_msgTypes[19]
+	mi := &file_raa_v1_control_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1452,7 +1677,7 @@ func (x *PunchRegister) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PunchRegister.ProtoReflect.Descriptor instead.
 func (*PunchRegister) Descriptor() ([]byte, []int) {
-	return file_raa_v1_control_proto_rawDescGZIP(), []int{19}
+	return file_raa_v1_control_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *PunchRegister) GetTargetId() string {
@@ -1472,7 +1697,7 @@ type PunchPeer struct {
 
 func (x *PunchPeer) Reset() {
 	*x = PunchPeer{}
-	mi := &file_raa_v1_control_proto_msgTypes[20]
+	mi := &file_raa_v1_control_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1484,7 +1709,7 @@ func (x *PunchPeer) String() string {
 func (*PunchPeer) ProtoMessage() {}
 
 func (x *PunchPeer) ProtoReflect() protoreflect.Message {
-	mi := &file_raa_v1_control_proto_msgTypes[20]
+	mi := &file_raa_v1_control_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1497,7 +1722,7 @@ func (x *PunchPeer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PunchPeer.ProtoReflect.Descriptor instead.
 func (*PunchPeer) Descriptor() ([]byte, []int) {
-	return file_raa_v1_control_proto_rawDescGZIP(), []int{20}
+	return file_raa_v1_control_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *PunchPeer) GetAddress() string {
@@ -1520,7 +1745,7 @@ type ClusterSyncRequest struct {
 
 func (x *ClusterSyncRequest) Reset() {
 	*x = ClusterSyncRequest{}
-	mi := &file_raa_v1_control_proto_msgTypes[21]
+	mi := &file_raa_v1_control_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1532,7 +1757,7 @@ func (x *ClusterSyncRequest) String() string {
 func (*ClusterSyncRequest) ProtoMessage() {}
 
 func (x *ClusterSyncRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_raa_v1_control_proto_msgTypes[21]
+	mi := &file_raa_v1_control_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1545,7 +1770,7 @@ func (x *ClusterSyncRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClusterSyncRequest.ProtoReflect.Descriptor instead.
 func (*ClusterSyncRequest) Descriptor() ([]byte, []int) {
-	return file_raa_v1_control_proto_rawDescGZIP(), []int{21}
+	return file_raa_v1_control_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *ClusterSyncRequest) GetClusterId() string {
@@ -1572,7 +1797,7 @@ type ClusterSyncResponse struct {
 
 func (x *ClusterSyncResponse) Reset() {
 	*x = ClusterSyncResponse{}
-	mi := &file_raa_v1_control_proto_msgTypes[22]
+	mi := &file_raa_v1_control_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1584,7 +1809,7 @@ func (x *ClusterSyncResponse) String() string {
 func (*ClusterSyncResponse) ProtoMessage() {}
 
 func (x *ClusterSyncResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_raa_v1_control_proto_msgTypes[22]
+	mi := &file_raa_v1_control_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1597,7 +1822,7 @@ func (x *ClusterSyncResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClusterSyncResponse.ProtoReflect.Descriptor instead.
 func (*ClusterSyncResponse) Descriptor() ([]byte, []int) {
-	return file_raa_v1_control_proto_rawDescGZIP(), []int{22}
+	return file_raa_v1_control_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *ClusterSyncResponse) GetEvents() []*ClusterEvent {
@@ -1693,7 +1918,7 @@ const file_raa_v1_control_proto_rawDesc = "" +
 	"\x03sig\x18\b \x01(\fR\x03sig\x12\x0e\n" +
 	"\x02ts\x18\t \x01(\x03R\x02ts\";\n" +
 	"\vClusterSync\x12,\n" +
-	"\x06events\x18\x01 \x03(\v2\x14.raa.v1.ClusterEventR\x06events\"\xe1\x02\n" +
+	"\x06events\x18\x01 \x03(\v2\x14.raa.v1.ClusterEventR\x06events\"\x92\x03\n" +
 	"\n" +
 	"StreamOpen\x122\n" +
 	"\bresource\x18\x01 \x01(\v2\x14.raa.v1.ResourceOpenH\x00R\bresource\x12?\n" +
@@ -1702,8 +1927,21 @@ const file_raa_v1_control_proto_rawDesc = "" +
 	"\x05relay\x18\x04 \x01(\v2\x11.raa.v1.RelayOpenH\x00R\x05relay\x12)\n" +
 	"\x04pair\x18\x05 \x01(\v2\x13.raa.v1.PairRequestH\x00R\x04pair\x12)\n" +
 	"\x04info\x18\x06 \x01(\v2\x13.raa.v1.InfoRequestH\x00R\x04info\x12&\n" +
-	"\x04push\x18\a \x01(\v2\x10.raa.v1.InfoPushH\x00R\x04pushB\x06\n" +
-	"\x04kind\"\xbf\x01\n" +
+	"\x04push\x18\a \x01(\v2\x10.raa.v1.InfoPushH\x00R\x04push\x12/\n" +
+	"\x06manage\x18\b \x01(\v2\x15.raa.v1.ManageRequestH\x00R\x06manageB\x06\n" +
+	"\x04kind\"e\n" +
+	"\rManageRequest\x12\x0e\n" +
+	"\x02op\x18\x01 \x01(\tR\x02op\x12\x18\n" +
+	"\aversion\x18\x02 \x01(\tR\aversion\x12\x16\n" +
+	"\x06sha256\x18\x03 \x01(\tR\x06sha256\x12\x12\n" +
+	"\x04size\x18\x04 \x01(\x03R\x04size\"5\n" +
+	"\vManageChunk\x12\x12\n" +
+	"\x04data\x18\x01 \x01(\fR\x04data\x12\x12\n" +
+	"\x04last\x18\x02 \x01(\bR\x04last\"K\n" +
+	"\vManageReply\x12\x0e\n" +
+	"\x02ok\x18\x01 \x01(\bR\x02ok\x12\x14\n" +
+	"\x05error\x18\x02 \x01(\tR\x05error\x12\x16\n" +
+	"\x06detail\x18\x03 \x01(\tR\x06detail\"\xbf\x01\n" +
 	"\bInfoPush\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x122\n" +
 	"\tresources\x18\x02 \x03(\v2\x14.raa.v1.InfoResourceR\tresources\x12\x1b\n" +
@@ -1724,10 +1962,13 @@ const file_raa_v1_control_proto_rawDesc = "" +
 	"\x06params\x18\x06 \x03(\v2 .raa.v1.InfoResource.ParamsEntryR\x06params\x1a9\n" +
 	"\vParamsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xc0\x01\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x86\x02\n" +
 	"\tInfoReply\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x122\n" +
-	"\tresources\x18\x02 \x03(\v2\x14.raa.v1.InfoResourceR\tresources\x12\x1b\n" +
+	"\tresources\x18\x02 \x03(\v2\x14.raa.v1.InfoResourceR\tresources\x12\x18\n" +
+	"\aversion\x18\x06 \x01(\tR\aversion\x12\x12\n" +
+	"\x04goos\x18\a \x01(\tR\x04goos\x12\x16\n" +
+	"\x06goarch\x18\b \x01(\tR\x06goarch\x12\x1b\n" +
 	"\tnode_name\x18\x03 \x01(\tR\bnodeName\x12!\n" +
 	"\fcluster_name\x18\x04 \x01(\tR\vclusterName\x12&\n" +
 	"\x0fcluster_name_at\x18\x05 \x01(\x03R\rclusterNameAt\"$\n" +
@@ -1757,7 +1998,7 @@ func file_raa_v1_control_proto_rawDescGZIP() []byte {
 	return file_raa_v1_control_proto_rawDescData
 }
 
-var file_raa_v1_control_proto_msgTypes = make([]protoimpl.MessageInfo, 24)
+var file_raa_v1_control_proto_msgTypes = make([]protoimpl.MessageInfo, 27)
 var file_raa_v1_control_proto_goTypes = []any{
 	(*Hello)(nil),               // 0: raa.v1.Hello
 	(*HelloAck)(nil),            // 1: raa.v1.HelloAck
@@ -1773,36 +2014,40 @@ var file_raa_v1_control_proto_goTypes = []any{
 	(*ClusterEvent)(nil),        // 11: raa.v1.ClusterEvent
 	(*ClusterSync)(nil),         // 12: raa.v1.ClusterSync
 	(*StreamOpen)(nil),          // 13: raa.v1.StreamOpen
-	(*InfoPush)(nil),            // 14: raa.v1.InfoPush
-	(*InfoRequest)(nil),         // 15: raa.v1.InfoRequest
-	(*InfoResource)(nil),        // 16: raa.v1.InfoResource
-	(*InfoReply)(nil),           // 17: raa.v1.InfoReply
-	(*RelayOpen)(nil),           // 18: raa.v1.RelayOpen
-	(*PunchRegister)(nil),       // 19: raa.v1.PunchRegister
-	(*PunchPeer)(nil),           // 20: raa.v1.PunchPeer
-	(*ClusterSyncRequest)(nil),  // 21: raa.v1.ClusterSyncRequest
-	(*ClusterSyncResponse)(nil), // 22: raa.v1.ClusterSyncResponse
-	nil,                         // 23: raa.v1.InfoResource.ParamsEntry
+	(*ManageRequest)(nil),       // 14: raa.v1.ManageRequest
+	(*ManageChunk)(nil),         // 15: raa.v1.ManageChunk
+	(*ManageReply)(nil),         // 16: raa.v1.ManageReply
+	(*InfoPush)(nil),            // 17: raa.v1.InfoPush
+	(*InfoRequest)(nil),         // 18: raa.v1.InfoRequest
+	(*InfoResource)(nil),        // 19: raa.v1.InfoResource
+	(*InfoReply)(nil),           // 20: raa.v1.InfoReply
+	(*RelayOpen)(nil),           // 21: raa.v1.RelayOpen
+	(*PunchRegister)(nil),       // 22: raa.v1.PunchRegister
+	(*PunchPeer)(nil),           // 23: raa.v1.PunchPeer
+	(*ClusterSyncRequest)(nil),  // 24: raa.v1.ClusterSyncRequest
+	(*ClusterSyncResponse)(nil), // 25: raa.v1.ClusterSyncResponse
+	nil,                         // 26: raa.v1.InfoResource.ParamsEntry
 }
 var file_raa_v1_control_proto_depIdxs = []int32{
 	11, // 0: raa.v1.ClusterSync.events:type_name -> raa.v1.ClusterEvent
 	8,  // 1: raa.v1.StreamOpen.resource:type_name -> raa.v1.ResourceOpen
-	21, // 2: raa.v1.StreamOpen.cluster_sync:type_name -> raa.v1.ClusterSyncRequest
-	19, // 3: raa.v1.StreamOpen.punch:type_name -> raa.v1.PunchRegister
-	18, // 4: raa.v1.StreamOpen.relay:type_name -> raa.v1.RelayOpen
+	24, // 2: raa.v1.StreamOpen.cluster_sync:type_name -> raa.v1.ClusterSyncRequest
+	22, // 3: raa.v1.StreamOpen.punch:type_name -> raa.v1.PunchRegister
+	21, // 4: raa.v1.StreamOpen.relay:type_name -> raa.v1.RelayOpen
 	4,  // 5: raa.v1.StreamOpen.pair:type_name -> raa.v1.PairRequest
-	15, // 6: raa.v1.StreamOpen.info:type_name -> raa.v1.InfoRequest
-	14, // 7: raa.v1.StreamOpen.push:type_name -> raa.v1.InfoPush
-	16, // 8: raa.v1.InfoPush.resources:type_name -> raa.v1.InfoResource
-	23, // 9: raa.v1.InfoResource.params:type_name -> raa.v1.InfoResource.ParamsEntry
-	16, // 10: raa.v1.InfoReply.resources:type_name -> raa.v1.InfoResource
-	11, // 11: raa.v1.ClusterSyncRequest.events:type_name -> raa.v1.ClusterEvent
-	11, // 12: raa.v1.ClusterSyncResponse.events:type_name -> raa.v1.ClusterEvent
-	13, // [13:13] is the sub-list for method output_type
-	13, // [13:13] is the sub-list for method input_type
-	13, // [13:13] is the sub-list for extension type_name
-	13, // [13:13] is the sub-list for extension extendee
-	0,  // [0:13] is the sub-list for field type_name
+	18, // 6: raa.v1.StreamOpen.info:type_name -> raa.v1.InfoRequest
+	17, // 7: raa.v1.StreamOpen.push:type_name -> raa.v1.InfoPush
+	14, // 8: raa.v1.StreamOpen.manage:type_name -> raa.v1.ManageRequest
+	19, // 9: raa.v1.InfoPush.resources:type_name -> raa.v1.InfoResource
+	26, // 10: raa.v1.InfoResource.params:type_name -> raa.v1.InfoResource.ParamsEntry
+	19, // 11: raa.v1.InfoReply.resources:type_name -> raa.v1.InfoResource
+	11, // 12: raa.v1.ClusterSyncRequest.events:type_name -> raa.v1.ClusterEvent
+	11, // 13: raa.v1.ClusterSyncResponse.events:type_name -> raa.v1.ClusterEvent
+	14, // [14:14] is the sub-list for method output_type
+	14, // [14:14] is the sub-list for method input_type
+	14, // [14:14] is the sub-list for extension type_name
+	14, // [14:14] is the sub-list for extension extendee
+	0,  // [0:14] is the sub-list for field type_name
 }
 
 func init() { file_raa_v1_control_proto_init() }
@@ -1818,6 +2063,7 @@ func file_raa_v1_control_proto_init() {
 		(*StreamOpen_Pair)(nil),
 		(*StreamOpen_Info)(nil),
 		(*StreamOpen_Push)(nil),
+		(*StreamOpen_Manage)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
@@ -1825,7 +2071,7 @@ func file_raa_v1_control_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_raa_v1_control_proto_rawDesc), len(file_raa_v1_control_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   24,
+			NumMessages:   27,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

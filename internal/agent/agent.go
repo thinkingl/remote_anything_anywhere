@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"runtime"
 	"sync"
 	"time"
 
@@ -45,6 +46,12 @@ type Agent struct {
 	// Pairing handles invite-based pairing on the node's own listener, so a
 	// new node can join without stopping the service.
 	Pairing *pairing.Manager
+
+	// Version, DataDir and Unit describe this deployment: what it runs, where
+	// it may stage artifacts, and what service to restart after an upgrade.
+	Version string
+	DataDir string
+	Unit    string
 
 	// Collector receives manifests that peers push to this node. It is how a
 	// node the relay cannot dial still appears in the cluster view.
@@ -158,6 +165,10 @@ func (a *Agent) handleStream(ctx context.Context, link transport.Link, stream tr
 	}
 	if opener.GetInfo() != nil {
 		a.handleInfo(stream)
+		return
+	}
+	if req := opener.GetManage(); req != nil {
+		a.handleManage(ctx, link, stream, req)
 		return
 	}
 	if push := opener.GetPush(); push != nil {
@@ -289,6 +300,9 @@ func (a *Agent) handleInfo(stream transport.Stream) {
 	names := names.Load(a.Node.Store)
 	reply := &raav1.InfoReply{
 		NodeId:        a.Node.ID.ID.Raw(),
+		Version:       a.Version,
+		Goos:          runtime.GOOS,
+		Goarch:        runtime.GOARCH,
 		NodeName:      names.Node,
 		ClusterName:   names.Cluster,
 		ClusterNameAt: names.ClusterAt,

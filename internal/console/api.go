@@ -309,13 +309,16 @@ func Handler(cfg Config) http.Handler {
 			Alias     string         `json:"alias,omitempty"`
 			Current   bool           `json:"current"`
 			Reachable bool           `json:"reachable"`
+			Version   string         `json:"version,omitempty"`
+			OS        string         `json:"os,omitempty"`
+			Arch      string         `json:"arch,omitempty"`
 			Error     string         `json:"error,omitempty"`
 			Resources []resourceView `json:"resources"`
 		}
 		nodes := cfg.Cluster.Snapshot(r.Context())
 		out := make([]nodeView, 0, len(nodes))
 		for _, n := range nodes {
-			v := nodeView{NodeID: n.NodeID.Raw(), Name: n.Name, Alias: n.Alias, Current: n.Current, Reachable: n.Reachable, Error: n.Error}
+			v := nodeView{NodeID: n.NodeID.Raw(), Name: n.Name, Alias: n.Alias, Current: n.Current, Reachable: n.Reachable, Error: n.Error, Version: n.Version, OS: n.OS, Arch: n.Arch}
 			for _, m := range n.Resources {
 				v.Resources = append(v.Resources, resourceView{
 					ID: m.ID, Kind: m.Kind, Title: m.Title,

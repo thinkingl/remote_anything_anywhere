@@ -4,6 +4,8 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -60,6 +62,7 @@ Commands:
   sync --addr <addr>  exchange cluster membership with a peer
   punch --via <addr>  attempt a direct connection to a NATed peer
   forward --peer <id> expose a peer's tunnelled TCP port locally (e.g. SSH)
+  upgrade --peer <id> push a binary to a cluster member and install it
   peers               list remembered peers
   grant --peer <id>   grant a peer access to a resource (use --revoke to remove)
   version             print the version
@@ -145,6 +148,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return cmdPunch(layout, cmdArgs, stdout, stderr)
 	case "forward":
 		return cmdForward(layout, cmdArgs, stdout, stderr)
+	case "upgrade":
+		return cmdUpgrade(layout, cmdArgs, stdout, stderr)
 	case "peers":
 		return cmdPeers(layout, stdout, stderr)
 	case "grant":
@@ -206,6 +211,7 @@ func cmdServe(layout paths.Layout, cfg *config.Config, args []string, stdout, st
 	forward := fs.String("forward", "", "local host:port to expose as a tunnel (e.g. 127.0.0.1:22)")
 	forwardID := fs.String("forward-id", "ssh", "resource id for --forward")
 	advertiseFlag := fs.String("advertise", "", "address(es) to put in invites, comma separated")
+	unit := fs.String("unit", "", "systemd unit to restart after a remote upgrade (e.g. raa.service)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -332,7 +338,10 @@ func cmdServe(layout paths.Layout, cfg *config.Config, args []string, stdout, st
 
 	pairMgr := pairing.NewManager(n.ID, n.Store, n.ClusterID)
 	agg := clusterinfo.New(n.ID, n.Store, registry, *relayAddr)
-	ag := &agent.Agent{Node: n, Registry: registry, Pairing: pairMgr, Collector: agg}
+	ag := &agent.Agent{
+		Node: n, Registry: registry, Pairing: pairMgr, Collector: agg,
+		Version: version, DataDir: layout.DataRoot, Unit: *unit,
+	}
 
 	quicSrv, err := transport.Listen(*listen, n.ID)
 	if err != nil {
@@ -1274,5 +1283,97 @@ func cmdDial(layout paths.Layout, args []string, stdout, stderr io.Writer) int {
 	defer conn.Close()
 
 	fmt.Fprintf(stdout, "connected to %s at %s (%s)\n", conn.PeerInfo().NodeID, conn.RemoteAddr(), conn.Mode())
+	return 0
+}
+
+func cmdUpgrade(layout paths.Layout, args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("upgrade", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	peer := fs.String("peer", "", "target node id (must be a cluster member)")
+	via := fs.String("via", "", "relay address; empty means direct")
+	addr := fs.String("addr", "", "direct peer address")
+	file := fs.String("file", "", "binary to install")
+	version := fs.String("version", "", "version label for the audit trail")
+	timeout := fs.Duration("timeout", 3*time.Minute, "overall timeout")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *peer == "" || *file == "" {
+		fmt.Fprintln(stderr, "raa: upgrade requires --peer and --file")
+		return 2
+	}
+	target, err := identity.ParseNodeID(*peer)
+	if err != nil {
+		fmt.Fprintf(stderr, "raa: %v\n", err)
+		return 2
+	}
+
+	payload, err := os.ReadFile(*file)
+	if err != nil {
+		fmt.Fprintf(stderr, "raa: read artifact: %v\n", err)
+		return 1
+	}
+	sum := sha256.Sum256(payload)
+
+	n, err := node.Open(layout, node.Options{})
+	if err != nil {
+		fmt.Fprintf(stderr, "raa: %v\n", err)
+		return 1
+	}
+	defer n.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
+	defer cancel()
+
+	var link transport.Link
+	if *via != "" {
+		link, err = transport.DialRelay(ctx, *via, n.ID, target)
+	} else {
+		link, err = transport.DialWithRetryMode(ctx, *addr, n.ID, transport.ModeAuto, 2)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "raa: %v\n", err)
+		return 1
+	}
+	defer link.Close()
+
+	stream, err := link.OpenStream(ctx)
+	if err != nil {
+		fmt.Fprintf(stderr, "raa: %v\n", err)
+		return 1
+	}
+	defer stream.Close()
+
+	req := &raav1.StreamOpen{Kind: &raav1.StreamOpen_Manage{Manage: &raav1.ManageRequest{
+		Op: "upgrade", Version: *version, Sha256: hex.EncodeToString(sum[:]), Size: int64(len(payload)),
+	}}}
+	if err := wire.WriteFrame(stream, req); err != nil {
+		fmt.Fprintf(stderr, "raa: %v\n", err)
+		return 1
+	}
+
+	const chunk = 32 << 10
+	for off := 0; off < len(payload); off += chunk {
+		end := off + chunk
+		if end > len(payload) {
+			end = len(payload)
+		}
+		msg := &raav1.ManageChunk{Data: payload[off:end], Last: end == len(payload)}
+		if err := wire.WriteFrame(stream, msg); err != nil {
+			fmt.Fprintf(stderr, "raa: send artifact: %v\n", err)
+			return 1
+		}
+	}
+
+	var reply raav1.ManageReply
+	if err := wire.ReadFrame(stream, &reply); err != nil {
+		fmt.Fprintf(stderr, "raa: read reply: %v\n", err)
+		return 1
+	}
+	if !reply.GetOk() {
+		fmt.Fprintf(stderr, "raa: upgrade refused: %s\n", reply.GetError())
+		return 1
+	}
+	fmt.Fprintf(stdout, "upgrade accepted: %s\n", reply.GetDetail())
 	return 0
 }

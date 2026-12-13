@@ -37,6 +37,9 @@ type NodeInfo struct {
 	Current   bool
 	Reachable bool
 	Error     string
+	Version   string
+	OS        string
+	Arch      string
 	Resources []resource.Manifest
 }
 
@@ -149,14 +152,12 @@ func (a *Aggregator) lookup(ctx context.Context, p store.Peer, now time.Time) No
 		return info
 	}
 
-	resources, name, err := a.fetch(ctx, p)
+	info, err := a.fetchInto(ctx, p, info)
 	if err != nil {
 		info.Reachable = false
 		info.Error = err.Error()
 	} else {
 		info.Reachable = true
-		info.Resources = resources
-		info.Name = name
 	}
 	// Failures are cached too, so an offline node does not cost a dial on
 	// every poll.
@@ -196,7 +197,7 @@ func (a *Aggregator) SetRelayIfEmpty(addr string) {
 	a.mu.Unlock()
 }
 
-func (a *Aggregator) fetch(ctx context.Context, p store.Peer) ([]resource.Manifest, string, error) {
+func (a *Aggregator) fetchInto(ctx context.Context, p store.Peer, info NodeInfo) (NodeInfo, error) {
 	// Bound the whole attempt: a relay fallback that waits for a pairing can
 	// otherwise hold the console request open for tens of seconds per peer.
 	fctx, cancel := context.WithTimeout(ctx, fetchTimeout)
@@ -205,13 +206,13 @@ func (a *Aggregator) fetch(ctx context.Context, p store.Peer) ([]resource.Manife
 
 	link, err := a.dial(ctx, p)
 	if err != nil {
-		return nil, "", err
+		return info, err
 	}
 	defer link.Close()
 
 	stream, err := link.OpenStream(ctx)
 	if err != nil {
-		return nil, "", err
+		return info, err
 	}
 	defer stream.Close()
 	_ = stream.SetDeadline(time.Now().Add(5 * time.Second))
@@ -219,14 +220,14 @@ func (a *Aggregator) fetch(ctx context.Context, p store.Peer) ([]resource.Manife
 	if err := wire.WriteFrame(stream, &raav1.StreamOpen{
 		Kind: &raav1.StreamOpen_Info{Info: &raav1.InfoRequest{}},
 	}); err != nil {
-		return nil, "", err
+		return info, err
 	}
 	var reply raav1.InfoReply
 	if err := wire.ReadFrame(stream, &reply); err != nil {
-		return nil, "", err
+		return info, err
 	}
 	if reply.GetNodeId() != p.NodeID.Raw() {
-		return nil, "", errors.New("clusterinfo: peer answered with another identity")
+		return info, errors.New("clusterinfo: peer answered with another identity")
 	}
 	// Names travel with the info exchange, so a rename on one node reaches the
 	// others the next time they ask. Last writer wins, settled by timestamp.
@@ -253,7 +254,12 @@ func (a *Aggregator) fetch(ctx context.Context, p store.Peer) ([]resource.Manife
 			Params:     r.GetParams(),
 		})
 	}
-	return out, reply.GetNodeName(), nil
+	info.Name = reply.GetNodeName()
+	info.Version = reply.GetVersion()
+	info.OS = reply.GetGoos()
+	info.Arch = reply.GetGoarch()
+	info.Resources = out
+	return info, nil
 }
 
 func (a *Aggregator) dial(ctx context.Context, p store.Peer) (transport.Link, error) {
