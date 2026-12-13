@@ -19,6 +19,10 @@ const (
 	StateClusterNameAt = "cluster_name_at"
 )
 
+// StateConsoleURLs maps node id → the URL of that node's console, as
+// configured by whoever runs the tunnels.
+const StateConsoleURLs = "console_urls"
+
 // StatePublicEntry stores the operator-declared public entry as JSON.
 const StatePublicEntry = "public_entry"
 

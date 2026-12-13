@@ -105,6 +105,27 @@ describe("node list", () => {
   });
 });
 
+describe("node console link", () => {
+  it("links to the configured console url", () => {
+    const nodes = [
+      { node_id: "ABCDEFGHIJKLMNOP", current: true, reachable: true, resources: [], console_url: "http://192.168.84.115:13210/" },
+    ] as unknown as ClusterNode[];
+
+    render(<ClusterTable nodes={nodes} />);
+    const link = screen.getByText("open") as HTMLAnchorElement;
+    expect(link.getAttribute("href")).toBe("http://192.168.84.115:13210/");
+  });
+
+  it("shows a dash when no console url is configured", () => {
+    const nodes = [
+      { node_id: "QRSTUVWXYZ234567", current: false, reachable: true, resources: [] },
+    ] as unknown as ClusterNode[];
+
+    render(<ClusterTable nodes={nodes} />);
+    expect(screen.queryByText("open")).toBeNull();
+  });
+});
+
 describe("jobs view", () => {
   it("renders a job whose steps are null", () => {
     const jobs = [

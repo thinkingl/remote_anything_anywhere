@@ -75,6 +75,7 @@ export interface ClusterNode {
   arch?: string;
   links?: NodeLink[];
   addrs?: string[];
+  console_url?: string;
   alias?: string;
   current: boolean;
   reachable: boolean;

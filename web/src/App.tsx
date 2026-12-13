@@ -327,6 +327,7 @@ export function ClusterTable({ nodes }: { nodes: ClusterNode[] }) {
             <th>{t("Version")}</th>
             <th>{t("State")}</th>
             <th>{t("Resources")}</th>
+            <th />
           </tr>
         </thead>
         <tbody>
@@ -345,6 +346,13 @@ export function ClusterTable({ nodes }: { nodes: ClusterNode[] }) {
               <td className="mono muted">{n.version || "?"}</td>
               <td><span className="tag">{n.reachable ? (n.current ? t("current") : "ok") : t("unreachable")}</span></td>
               <td className="muted">{(n.resources ?? []).length} · {(n.resources ?? []).map((r) => r.id).join(", ") || "—"}</td>
+              <td>
+                {n.console_url ? (
+                  <a href={n.console_url} target="_blank" rel="noreferrer">{t("open")}</a>
+                ) : (
+                  <span className="muted">—</span>
+                )}
+              </td>
             </tr>
           ))}
         </tbody>

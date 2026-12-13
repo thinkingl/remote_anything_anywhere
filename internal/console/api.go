@@ -365,6 +365,45 @@ func Handler(cfg Config) http.Handler {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "canceled"})
 	})
 
+	// Console URLs are where an operator opens a node's own console. The
+	// addresses depend on whoever set up the tunnels, so they are configured
+	// rather than inferred.
+	api.HandleFunc("GET /api/v1/console-urls", func(w http.ResponseWriter, r *http.Request) {
+		raw, _, _ := cfg.Node.Store.GetState(store.StateConsoleURLs)
+		out := map[string]string{}
+		if raw != "" {
+			_ = json.Unmarshal([]byte(raw), &out)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"urls": out})
+	})
+
+	api.HandleFunc("PUT /api/v1/console-urls", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			NodeID string `json:"node_id"`
+			URL    string `json:"url"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, errors.New("malformed request body"))
+			return
+		}
+		raw, _, _ := cfg.Node.Store.GetState(store.StateConsoleURLs)
+		urls := map[string]string{}
+		if raw != "" {
+			_ = json.Unmarshal([]byte(raw), &urls)
+		}
+		if req.URL == "" {
+			delete(urls, req.NodeID)
+		} else {
+			urls[req.NodeID] = req.URL
+		}
+		body, _ := json.Marshal(urls)
+		if err := cfg.Node.Store.SetState(store.StateConsoleURLs, string(body)); err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"urls": urls})
+	})
+
 	api.HandleFunc("GET /api/v1/cluster", func(w http.ResponseWriter, r *http.Request) {
 		if cfg.Cluster == nil {
 			writeError(w, http.StatusNotImplemented, errors.New("cluster view is not enabled"))
@@ -383,18 +422,24 @@ func Handler(cfg Config) http.Handler {
 			Mode   string `json:"mode"`
 		}
 		type nodeView struct {
-			NodeID    string         `json:"node_id"`
-			Name      string         `json:"name,omitempty"`
-			Alias     string         `json:"alias,omitempty"`
-			Current   bool           `json:"current"`
-			Reachable bool           `json:"reachable"`
-			Version   string         `json:"version,omitempty"`
-			OS        string         `json:"os,omitempty"`
-			Arch      string         `json:"arch,omitempty"`
-			Links     []linkView     `json:"links"`
-			Addrs     []string       `json:"addrs"`
-			Error     string         `json:"error,omitempty"`
-			Resources []resourceView `json:"resources"`
+			NodeID     string         `json:"node_id"`
+			Name       string         `json:"name,omitempty"`
+			Alias      string         `json:"alias,omitempty"`
+			Current    bool           `json:"current"`
+			Reachable  bool           `json:"reachable"`
+			Version    string         `json:"version,omitempty"`
+			OS         string         `json:"os,omitempty"`
+			Arch       string         `json:"arch,omitempty"`
+			Links      []linkView     `json:"links"`
+			Addrs      []string       `json:"addrs"`
+			ConsoleURL string         `json:"console_url,omitempty"`
+			Error      string         `json:"error,omitempty"`
+			Resources  []resourceView `json:"resources"`
+		}
+		rawURLs, _, _ := cfg.Node.Store.GetState(store.StateConsoleURLs)
+		consoleURLs := map[string]string{}
+		if rawURLs != "" {
+			_ = json.Unmarshal([]byte(rawURLs), &consoleURLs)
 		}
 		nodes := cfg.Cluster.Snapshot(r.Context())
 		out := make([]nodeView, 0, len(nodes))
@@ -402,7 +447,7 @@ func Handler(cfg Config) http.Handler {
 			v := nodeView{
 				NodeID: n.NodeID.Raw(), Name: n.Name, Alias: n.Alias, Current: n.Current,
 				Reachable: n.Reachable, Error: n.Error, Version: n.Version, OS: n.OS, Arch: n.Arch,
-				Resources: []resourceView{}, Links: []linkView{}, Addrs: n.Addrs,
+				Resources: []resourceView{}, Links: []linkView{}, Addrs: n.Addrs, ConsoleURL: consoleURLs[n.NodeID.Raw()],
 			}
 			if n.Current && cfg.SelfLinks != nil {
 				for peer, mode := range cfg.SelfLinks() {
