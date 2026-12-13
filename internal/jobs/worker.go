@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/thinkingl/remote_anything_anywhere/internal/identity"
+	raav1 "github.com/thinkingl/remote_anything_anywhere/internal/proto/raav1"
 	"github.com/thinkingl/remote_anything_anywhere/internal/store"
 	"github.com/thinkingl/remote_anything_anywhere/internal/transport"
 	"github.com/thinkingl/remote_anything_anywhere/internal/upgrade"
@@ -45,9 +46,9 @@ type Worker struct {
 	Version string
 	DataDir string
 	Unit    string
-	// Links returns a live connection to a peer, if the node has one. A node
-	// behind NAT keeps a connection to the relay; the relay uses it here.
-	Links func(identity.NodeID) transport.Link
+	// Links returns every live connection to a peer. A node behind NAT keeps
+	// a connection to the relay; the relay uses it here.
+	Links func(identity.NodeID) []transport.Link
 	// Poll is how often the queue is checked; zero means two seconds.
 	Poll time.Duration
 }
@@ -108,20 +109,36 @@ func (w *Worker) runOnce(ctx context.Context) {
 	_ = w.Store.SetJobState(job.ID, store.JobDone, "")
 }
 
-// connect prefers an existing connection, because a NATed node can only be
-// reached on a connection it opened. owned reports whether the caller must
-// close it.
-func (w *Worker) connect(ctx context.Context, p store.Peer, via string) (transport.Link, bool, error) {
+// open returns a usable connection to a peer and what it reports.
+//
+// Existing connections are tried first, because a NATed node can only be
+// reached on a connection it opened. Each candidate is tried in turn: a
+// half-closed link must not make an online node look offline. A freshly dialled
+// link is owned by the caller and must be closed; an existing one is shared.
+func (w *Worker) open(ctx context.Context, p store.Peer, via string) (transport.Link, *raav1.InfoReply, bool, error) {
+	var lastErr error
 	if w.Links != nil {
-		if link := w.Links(p.NodeID); link != nil {
-			return link, false, nil
+		for _, link := range w.Links(p.NodeID) {
+			info, err := upgrade.FetchInfo(ctx, link)
+			if err == nil {
+				return link, info, false, nil
+			}
+			lastErr = err
 		}
 	}
 	link, err := upgrade.Dial(ctx, w.ID, p, via)
 	if err != nil {
-		return nil, false, err
+		if lastErr != nil {
+			return nil, nil, false, fmt.Errorf("%v; %w", lastErr, err)
+		}
+		return nil, nil, false, err
 	}
-	return link, true, nil
+	info, err := upgrade.FetchInfo(ctx, link)
+	if err != nil {
+		link.Close()
+		return nil, nil, false, err
+	}
+	return link, info, true, nil
 }
 
 func (w *Worker) runPeer(ctx context.Context, job store.Job, spec Spec, step store.JobStep) error {
@@ -132,22 +149,17 @@ func (w *Worker) runPeer(ctx context.Context, job store.Job, spec Spec, step sto
 	}
 	_ = w.Store.SetStepState(job.ID, step.Idx, store.StepRunning, "dialing", true)
 
-	link, owned, err := w.connect(ctx, p, spec.Via)
+	link, info, owned, err := w.open(ctx, p, spec.Via)
 	if err != nil {
 		// Unreachable is skipped, not fatal: a cluster with one offline node
 		// must still be upgradeable.
 		_ = w.Store.SetStepState(job.ID, step.Idx, store.StepSkipped, "unreachable: "+err.Error(), false)
 		return nil
 	}
-	info, err := upgrade.FetchInfo(ctx, link)
-	if owned {
-		link.Close()
-	}
-	if err != nil {
-		_ = w.Store.SetStepState(job.ID, step.Idx, store.StepSkipped, "no info: "+err.Error(), false)
-		return nil
-	}
 	if info.GetVersion() == spec.Version {
+		if owned {
+			link.Close()
+		}
 		_ = w.Store.SetStepState(job.ID, step.Idx, store.StepDone, "already at "+spec.Version, false)
 		return nil
 	}
@@ -166,10 +178,6 @@ func (w *Worker) runPeer(ctx context.Context, job store.Job, spec Spec, step sto
 		return fmt.Errorf("artifact for %s does not match its recorded digest", key)
 	}
 
-	link, owned, err = w.connect(ctx, p, spec.Via)
-	if err != nil {
-		return fmt.Errorf("reconnect: %w", err)
-	}
 	detail, err := upgrade.Push(ctx, link, payload, spec.Version)
 	if owned {
 		link.Close()
@@ -193,12 +201,8 @@ func (w *Worker) runPeer(ctx context.Context, job store.Job, spec Spec, step sto
 			return ctx.Err()
 		case <-time.After(2 * time.Second):
 		}
-		l, lOwned, err := w.connect(ctx, p, spec.Via)
-		if err != nil {
-			continue
-		}
-		got, err := upgrade.FetchInfo(ctx, l)
-		if lOwned {
+		l, got, lOwned, err := w.open(ctx, p, spec.Via)
+		if lOwned && l != nil {
 			l.Close()
 		}
 		if err == nil && got.GetVersion() == spec.Version {

@@ -430,7 +430,7 @@ func cmdServe(layout paths.Layout, cfg *config.Config, args []string, stdout, st
 	// of one (including a self-upgrade) resumes instead of losing the work.
 	worker := &jobs.Worker{
 		ID: n.ID, Store: n.Store, Version: version, DataDir: layout.DataRoot, Unit: *unit,
-		Links: ag.OpenTo,
+		Links: ag.Candidates,
 	}
 	go worker.Run(ctx)
 

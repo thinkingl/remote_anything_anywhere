@@ -63,10 +63,11 @@ type Agent struct {
 
 	// links holds live connections to peers, keyed by node id.
 	//
-	// QUIC connections are symmetric: a node that dialled the relay can still
-	// serve streams the relay opens. Keeping the connection is therefore all a
-	// NATed node needs to stay reachable -- the relay does not have to dial it.
-	links map[string]transport.Link
+	// A peer may have several at once (a long-lived control connection, short
+	// pushes, relay pairings). Keeping a list rather than one slot is what
+	// stops a short connection from taking the place of a long one: the long
+	// connection is only ever removed by its own close, not by someone else's.
+	links map[string][]transport.Link
 }
 
 // relay returns the hub, creating it on first use.
@@ -245,25 +246,34 @@ func (a *Agent) rememberLink(peer string, link transport.Link) {
 	a.linksMu.Lock()
 	defer a.linksMu.Unlock()
 	if a.links == nil {
-		a.links = map[string]transport.Link{}
+		a.links = map[string][]transport.Link{}
 	}
-	// Keep the first connection to a peer: short-lived ones (a push, an
-	// upgrade) come and go, and overwriting would erase the long-lived channel
-	// a NATed node keeps to the relay the moment the short one closes.
-	if _, ok := a.links[peer]; !ok {
-		a.links[peer] = link
+	for _, existing := range a.links[peer] {
+		if existing == link {
+			return
+		}
 	}
+	a.links[peer] = append(a.links[peer], link)
 	if os.Getenv("RAA_DEBUG") != "" {
-		fmt.Fprintf(os.Stderr, "links: registered %s (holding %d)\n", peer, len(a.links))
+		fmt.Fprintf(os.Stderr, "links: registered %s (holding %d)\n", peer, len(a.links[peer]))
 	}
 }
 
 func (a *Agent) forgetLink(peer string, link transport.Link) {
 	a.linksMu.Lock()
 	defer a.linksMu.Unlock()
-	if a.links[peer] == link {
-		delete(a.links, peer)
+	list := a.links[peer]
+	for i, existing := range list {
+		if existing == link {
+			list = append(list[:i], list[i+1:]...)
+			break
+		}
 	}
+	if len(list) == 0 {
+		delete(a.links, peer)
+		return
+	}
+	a.links[peer] = list
 }
 
 // OpenTo returns a live connection to a peer, or nil when there is none.
@@ -271,13 +281,28 @@ func (a *Agent) forgetLink(peer string, link transport.Link) {
 // This is how the relay reaches a node behind NAT: the node dialled in, so the
 // connection exists, and its direction does not restrict who may open streams.
 func (a *Agent) OpenTo(peer identity.NodeID) transport.Link {
+	candidates := a.Candidates(peer)
+	if len(candidates) == 0 {
+		return nil
+	}
+	return candidates[0]
+}
+
+// Candidates returns every live connection to a peer, newest last.
+//
+// Callers that need a connection should try each in turn: a link can be
+// half-closed without the agent having processed the close yet, and one dead
+// candidate must not make an online node look offline.
+func (a *Agent) Candidates(peer identity.NodeID) []transport.Link {
 	a.linksMu.Lock()
 	defer a.linksMu.Unlock()
-	link := a.links[peer.Raw()]
+	list := a.links[peer.Raw()]
+	out := make([]transport.Link, len(list))
+	copy(out, list)
 	if os.Getenv("RAA_DEBUG") != "" {
-		fmt.Fprintf(os.Stderr, "links: lookup %s -> %v (holding %d)\n", peer, link != nil, len(a.links))
+		fmt.Fprintf(os.Stderr, "links: lookup %s -> %d candidates\n", peer, len(out))
 	}
-	return link
+	return out
 }
 
 // Links reports how many peers are currently connected.
