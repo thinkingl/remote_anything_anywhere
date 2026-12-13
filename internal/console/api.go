@@ -11,6 +11,7 @@ import (
 
 	"github.com/thinkingl/remote_anything_anywhere/internal/clusterinfo"
 	"github.com/thinkingl/remote_anything_anywhere/internal/identity"
+	"github.com/thinkingl/remote_anything_anywhere/internal/jobs"
 	"github.com/thinkingl/remote_anything_anywhere/internal/names"
 	"github.com/thinkingl/remote_anything_anywhere/internal/node"
 	"github.com/thinkingl/remote_anything_anywhere/internal/pairing"
@@ -29,6 +30,8 @@ type Config struct {
 	Pairing *pairing.Manager
 	// Cluster builds the cluster-wide node/resource view.
 	Cluster *clusterinfo.Aggregator
+	// DataDir locates artifacts for jobs started from the console.
+	DataDir string
 	// Advertise is what invites tell the joiner to dial.
 	Advertise []string
 
@@ -288,6 +291,76 @@ func Handler(cfg Config) http.Handler {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+	})
+
+	type jobStepView struct {
+		Idx      int    `json:"idx"`
+		NodeID   string `json:"node_id"`
+		Kind     string `json:"kind"`
+		State    string `json:"state"`
+		Detail   string `json:"detail"`
+		Attempts int    `json:"attempts"`
+		Updated  int64  `json:"updated_at"`
+	}
+	type jobView struct {
+		ID        string        `json:"id"`
+		Kind      string        `json:"kind"`
+		State     string        `json:"state"`
+		Error     string        `json:"error,omitempty"`
+		CreatedAt int64         `json:"created_at"`
+		UpdatedAt int64         `json:"updated_at"`
+		Steps     []jobStepView `json:"steps"`
+	}
+
+	api.HandleFunc("GET /api/v1/jobs", func(w http.ResponseWriter, r *http.Request) {
+		list, err := cfg.Node.Store.ListJobs()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		out := make([]jobView, 0, len(list))
+		for _, j := range list {
+			_, steps, err := cfg.Node.Store.LoadJob(j.ID)
+			if err != nil {
+				continue
+			}
+			v := jobView{ID: j.ID, Kind: j.Kind, State: j.State, Error: j.Error, CreatedAt: j.CreatedAt, UpdatedAt: j.UpdatedAt}
+			for _, s := range steps {
+				v.Steps = append(v.Steps, jobStepView{Idx: s.Idx, NodeID: s.NodeID, Kind: s.Kind, State: s.State, Detail: s.Detail, Attempts: s.Attempts, Updated: s.UpdatedAt})
+			}
+			out = append(out, v)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"jobs": out})
+	})
+
+	api.HandleFunc("POST /api/v1/jobs/upgrade", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Version string `json:"version"`
+			Wait    int    `json:"wait_seconds"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, errors.New("malformed request body"))
+			return
+		}
+		artifacts := jobs.DiscoverArtifacts(cfg.DataDir)
+		if len(artifacts) == 0 {
+			writeError(w, http.StatusBadRequest, fmt.Errorf("no artifacts in %s/artifacts (expected raa-<goos>-<goarch>)", cfg.DataDir))
+			return
+		}
+		id, err := jobs.EnqueueClusterUpgrade(cfg.Node.Store, cfg.Node.ID.ID, cfg.DataDir, req.Version, "", artifacts, req.Wait)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusAccepted, map[string]string{"id": id})
+	})
+
+	api.HandleFunc("POST /api/v1/jobs/{id}/cancel", func(w http.ResponseWriter, r *http.Request) {
+		if err := cfg.Node.Store.SetJobState(r.PathValue("id"), store.JobCanceled, "canceled from the console"); err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "canceled"})
 	})
 
 	api.HandleFunc("GET /api/v1/cluster", func(w http.ResponseWriter, r *http.Request) {

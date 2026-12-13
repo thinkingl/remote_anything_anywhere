@@ -71,6 +71,26 @@ export interface ClusterNode {
   resources: Resource[];
 }
 
+export interface JobStep {
+  idx: number;
+  node_id: string;
+  kind: string;
+  state: string;
+  detail: string;
+  attempts: number;
+  updated_at: number;
+}
+
+export interface Job {
+  id: string;
+  kind: string;
+  state: string;
+  error?: string;
+  created_at: number;
+  updated_at: number;
+  steps: JobStep[];
+}
+
 export interface Grant {
   peer_id: string;
   resource_id: string;
@@ -93,6 +113,14 @@ export const api = {
   self: () => request<SelfInfo>("/api/v1/self"),
   peers: () => request<{ peers: Peer[] }>("/api/v1/peers"),
   resources: () => request<{ resources: Resource[] }>("/api/v1/resources"),
+  jobs: () => request<{ jobs: Job[] }>("/api/v1/jobs"),
+  startUpgrade: (version: string) =>
+    request<{ id: string }>("/api/v1/jobs/upgrade", {
+      method: "POST",
+      body: JSON.stringify({ version }),
+    }),
+  cancelJob: (id: string) =>
+    request<{ status: string }>(`/api/v1/jobs/${id}/cancel`, { method: "POST" }),
   cluster: () => request<{ current: string; nodes: ClusterNode[] }>("/api/v1/cluster"),
   names: () => request<{ node_name: string; cluster_name: string }>("/api/v1/names"),
   saveNames: (node_name: string, cluster_name: string) =>

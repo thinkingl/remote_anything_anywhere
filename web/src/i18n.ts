@@ -24,6 +24,16 @@ const zh: Record<string, string> = {
   Resources: "资源",
   Grants: "授权",
   Audit: "审计",
+  Jobs: "任务",
+  "Cluster upgrade": "集群升级",
+  "Uses the artifacts already placed in the data directory. The job survives a restart, including this node's own.":
+    "使用已放在数据目录里的制品。任务在重启后仍可继续，包括本节点自己的升级。",
+  "target version": "目标版本",
+  "upgrade cluster": "升级集群",
+  "No jobs yet.": "还没有任务。",
+  cancel: "取消",
+  State: "状态",
+  Detail: "详情",
 
   // overview
   Node: "节点",

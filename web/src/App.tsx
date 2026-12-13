@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, ApiError } from "./api";
 import { LangContext, LANGUAGES, initialLang, useT, type Lang } from "./i18n";
-import type { AuditEntry, ClusterNode, Grant, Peer, Resource, SelfInfo } from "./api";
+import type { AuditEntry, ClusterNode, Grant, Job, Peer, Resource, SelfInfo } from "./api";
 
-type Tab = "overview" | "peers" | "resources" | "grants" | "audit";
+type Tab = "overview" | "peers" | "resources" | "grants" | "audit" | "jobs";
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "overview", label: "Overview" },
@@ -11,6 +11,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "resources", label: "Resources" },
   { id: "grants", label: "Grants" },
   { id: "audit", label: "Audit" },
+  { id: "jobs", label: "Jobs" },
 ];
 
 const POLL_MS = 3000;
@@ -41,6 +42,7 @@ export default function App() {
   const [peers, setPeers] = useState<Peer[]>([]);
   const [resources, setResources] = useState<Resource[]>([]);
   const [nodes, setNodes] = useState<ClusterNode[]>([]);
+  const [jobs, setJobs] = useState<Job[]>([]);
   const [nodeName, setNodeName] = useState("");
   const [clusterName, setClusterName] = useState("");
   const [entryAddrs, setEntryAddrs] = useState("");
@@ -57,7 +59,7 @@ export default function App() {
 
   const refresh = useCallback(async () => {
     try {
-      const [s, p, r, g, a, c, pe, nm] = await Promise.all([
+      const [s, p, r, g, a, c, pe, nm, jb] = await Promise.all([
         api.self(),
         api.peers(),
         api.resources(),
@@ -66,6 +68,7 @@ export default function App() {
         api.cluster().catch(() => ({ current: "", nodes: [] as ClusterNode[] })),
         api.publicEntry().catch(() => ({ addresses: [] as string[], roles: [] as string[] })),
         api.names().catch(() => ({ node_name: "", cluster_name: "" })),
+        api.jobs().catch(() => ({ jobs: [] as Job[] })),
       ]);
       setSelf(s);
       setPeers(p.peers ?? []);
@@ -73,6 +76,7 @@ export default function App() {
       setNodes(c.nodes ?? []);
       setEntryAddrs((pe.addresses ?? []).join(","));
       setEntryRoles((pe.roles ?? []).join(","));
+      setJobs(jb.jobs ?? []);
       setNodeName(nm.node_name ?? "");
       setClusterName(nm.cluster_name ?? "");
       setGrants(g.grants ?? []);
@@ -182,6 +186,7 @@ export default function App() {
         />
       )}
       {tab === "audit" && <Audit entries={audit} />}
+      {tab === "jobs" && <JobsView jobs={jobs} busy={busy} onStart={(v) => mutate(() => api.startUpgrade(v))} onCancel={(id) => mutate(() => api.cancelJob(id))} />}
     </main>
     </LangContext.Provider>
   );
@@ -533,6 +538,77 @@ function GrantsTab({
             ))}
           </tbody>
         </table>
+      )}
+    </>
+  );
+}
+
+function JobsView({
+  jobs,
+  busy,
+  onStart,
+  onCancel,
+}: {
+  jobs: Job[];
+  busy: boolean;
+  onStart: (version: string) => void;
+  onCancel: (id: string) => void;
+}) {
+  const t = useT();
+  const [version, setVersion] = useState("");
+  return (
+    <>
+      <section style={{ marginBottom: "1.5rem", border: "1px solid #2a2f3a", borderRadius: 6, padding: "0.75rem" }}>
+        <h3 style={{ fontSize: "0.95rem", margin: "0 0 0.5rem" }}>{t("Cluster upgrade")}</h3>
+        <div className="muted" style={{ fontSize: "0.85em", marginBottom: "0.5rem" }}>
+          {t("Uses the artifacts already placed in the data directory. The job survives a restart, including this node's own.")}
+        </div>
+        <label>
+          {t("target version")}{" "}
+          <input value={version} onChange={(e) => setVersion(e.target.value)} placeholder="0.8.2" style={{ width: "10rem" }} />
+        </label>{" "}
+        <button disabled={busy || !version} onClick={() => onStart(version)}>
+          {t("upgrade cluster")}
+        </button>
+      </section>
+
+      {jobs.length === 0 ? (
+        <div className="empty">{t("No jobs yet.")}</div>
+      ) : (
+        jobs.map((j) => (
+          <section key={j.id} style={{ marginBottom: "1.25rem" }}>
+            <h3 style={{ fontSize: "0.95rem", margin: "0 0 0.4rem" }}>
+              <span className="mono">{j.id}</span> <span className="tag">{j.state}</span>{" "}
+              <span className="muted">{j.kind}</span>{" "}
+              {(j.state === "pending" || j.state === "running") && (
+                <button className="action" disabled={busy} onClick={() => onCancel(j.id)}>
+                  {t("cancel")}
+                </button>
+              )}
+            </h3>
+            {j.error && <div className="error">{j.error}</div>}
+            <table>
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>{t("Node")}</th>
+                  <th>{t("State")}</th>
+                  <th>{t("Detail")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {j.steps.map((s) => (
+                  <tr key={s.idx}>
+                    <td className="muted">{s.idx}</td>
+                    <td className="mono">{groupID(s.node_id)}</td>
+                    <td><span className="tag">{s.state}</span></td>
+                    <td className="muted">{s.detail}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+        ))
       )}
     </>
   );

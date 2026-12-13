@@ -98,6 +98,11 @@ func (w *Worker) runOnce(ctx context.Context) {
 		if step.State == store.StepDone || step.State == store.StepSkipped {
 			continue
 		}
+		// Cancellation takes effect between steps: a push already in flight is
+		// allowed to finish rather than aborted mid-transfer.
+		if cur, _, err := w.Store.LoadJob(job.ID); err == nil && cur.State == store.JobCanceled {
+			return
+		}
 		if step.Kind == "self" {
 			w.runSelf(job, spec, step) // may exit the process
 		} else if err := w.runPeer(ctx, job, spec, step); err != nil {
