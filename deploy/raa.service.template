@@ -1,0 +1,30 @@
+# A node as a system service.
+#
+# Restart=always is what lets a remote upgrade work without privilege: the
+# upgrade installs the new binary and exits, and systemd starts it again. With
+# Restart=no the node would stay down, so the handler asks systemd for the
+# policy before choosing that path.
+#
+# Replace every @PLACEHOLDER@ before installing. --advertise must be an address
+# other nodes can reach; the listen address is not a substitute (it may be
+# 0.0.0.0). --relay points at the node that will carry traffic to peers behind
+# NAT, and is also the connection the relay uses to reach this node.
+[Unit]
+Description=raa node
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=@USER@
+ExecStart=@BIN@ --data-dir @DATA_DIR@ serve \
+    --listen @LISTEN@ \
+    --console @CONSOLE@ \
+    --advertise @ADVERTISE@ \
+    --relay @RELAY@ \
+    --unit @UNIT@
+Restart=always
+RestartSec=3
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target
