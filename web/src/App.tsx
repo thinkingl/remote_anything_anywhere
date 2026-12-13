@@ -151,7 +151,7 @@ export default function App() {
       </nav>
 
       {tab === "overview" && (
-        <Overview self={self} peers={peers} resources={resources} grants={grants} />
+        <Overview self={self} peers={peers} resources={resources} grants={grants} nodes={nodes} />
       )}
       {tab === "peers" && <Peers peers={peers} />}
       {tab === "resources" && (
@@ -197,11 +197,13 @@ function Overview({
   peers,
   resources,
   grants,
+  nodes,
 }: {
   self: SelfInfo | null;
   peers: Peer[];
   resources: Resource[];
   grants: Grant[];
+  nodes: ClusterNode[];
 }) {
   const clusterMembers = useMemo(
     () => peers.filter((p) => p.relation === "cluster").length,
@@ -231,7 +233,107 @@ function Overview({
         <dt className="muted">{t("Grants count")}</dt>
         <dd>{t("{n} issued", { n: grants.length })}</dd>
       </dl>
+      <Topology nodes={nodes} />
+      <ClusterTable nodes={nodes} />
     </>
+  );
+}
+
+// Topology draws the shape of the cluster: nodes around this one, edges for
+// every link a node reported. An edge is evidence, not a guess: a node said it
+// holds that connection.
+function Topology({ nodes }: { nodes: ClusterNode[] }) {
+  const t = useT();
+  if (nodes.length === 0) {
+    return <div className="muted" style={{ fontSize: "0.9em" }}>{t("No cluster view yet.")}</div>;
+  }
+  const W = 720, H = 360, cx = W / 2, cy = H / 2, radius = Math.min(W, H) / 2 - 70;
+  const current = nodes.find((n) => n.current)?.node_id;
+  const others = nodes.filter((n) => !n.current);
+  const pos = new Map<string, { x: number; y: number }>();
+  others.forEach((n, i) => {
+    const angle = (2 * Math.PI * i) / Math.max(others.length, 1) - Math.PI / 2;
+    pos.set(n.node_id, { x: cx + radius * Math.cos(angle), y: cy + radius * Math.sin(angle) });
+  });
+  if (current) pos.set(current, { x: cx, y: cy });
+
+  const rank: Record<string, number> = { quic: 0, tcp: 1, relay: 2 };
+  const edges = new Map<string, { a: string; b: string; mode: string }>();
+  for (const n of nodes) {
+    for (const l of n.links ?? []) {
+      if (!pos.has(n.node_id) || !pos.has(l.peer_id)) continue;
+      const key = [n.node_id, l.peer_id].sort().join("|");
+      const prev = edges.get(key);
+      if (!prev || (rank[l.mode] ?? 9) < (rank[prev.mode] ?? 9)) {
+        edges.set(key, { a: n.node_id, b: l.peer_id, mode: l.mode });
+      }
+    }
+  }
+
+  return (
+    <section style={{ margin: "1.5rem 0" }}>
+      <h3 style={{ fontSize: "0.95rem", margin: "0 0 0.4rem" }}>{t("Topology")}</h3>
+      <svg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", maxWidth: W, border: "1px solid #2a2f3a", borderRadius: 6 }}>
+        {[...edges.values()].map((e) => {
+          const a = pos.get(e.a)!;
+          const b = pos.get(e.b)!;
+          return (
+            <g key={e.a + e.b}>
+              <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={e.mode === "relay" ? "#6b7280" : "#4b8bbe"} strokeDasharray={e.mode === "relay" ? "6 4" : undefined} strokeWidth={1.5} />
+              <text x={(a.x + b.x) / 2} y={(a.y + b.y) / 2 - 4} fill="#8b93a7" fontSize="10" textAnchor="middle">{e.mode}</text>
+            </g>
+          );
+        })}
+        {nodes.map((n) => {
+          const p = pos.get(n.node_id);
+          if (!p) return null;
+          const fill = n.current ? "#4b8bbe" : n.reachable ? "#2f6b4f" : "#5b3030";
+          const label = n.name || groupID(n.node_id).slice(0, 9);
+          return (
+            <g key={n.node_id}>
+              <circle cx={p.x} cy={p.y} r={n.current ? 22 : 16} fill={fill} stroke="#0f1218" strokeWidth={2} />
+              <text x={p.x} y={p.y + 4} fill="#e6e9ef" fontSize="10" textAnchor="middle">{n.current ? "this" : ""}</text>
+              <text x={p.x} y={p.y + (n.current ? 40 : 34)} fill="#c9d1e0" fontSize="11" textAnchor="middle">{label}</text>
+              <text x={p.x} y={p.y + (n.current ? 54 : 48)} fill="#8b93a7" fontSize="10" textAnchor="middle">{n.version || "?"}</text>
+            </g>
+          );
+        })}
+      </svg>
+    </section>
+  );
+}
+
+function ClusterTable({ nodes }: { nodes: ClusterNode[] }) {
+  const t = useT();
+  if (nodes.length === 0) return null;
+  return (
+    <section style={{ marginBottom: "1.5rem" }}>
+      <h3 style={{ fontSize: "0.95rem", margin: "0 0 0.4rem" }}>{t("Nodes")}</h3>
+      <table>
+        <thead>
+          <tr>
+            <th>{t("Node")}</th>
+            <th>{t("Version")}</th>
+            <th>{t("State")}</th>
+            <th>{t("Resources")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {nodes.map((n) => (
+            <tr key={n.node_id}>
+              <td>
+                <span className="mono">{groupID(n.node_id)}</span>
+                {n.current && <span className="tag" style={{ marginLeft: "0.4rem" }}>{t("current")}</span>}
+                {n.name && <span className="muted" style={{ marginLeft: "0.4rem" }}>{n.name}</span>}
+              </td>
+              <td className="mono muted">{n.version || "?"}</td>
+              <td><span className="tag">{n.reachable ? (n.current ? t("current") : "ok") : t("unreachable")}</span></td>
+              <td className="muted">{n.resources.length} · {n.resources.map((r) => r.id).join(", ") || "—"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
   );
 }
 

@@ -62,8 +62,18 @@ export interface Resource {
   operations: string[];
 }
 
+export interface NodeLink {
+  peer_id: string;
+  mode: string;
+}
+
 export interface ClusterNode {
   node_id: string;
+  name?: string;
+  version?: string;
+  os?: string;
+  arch?: string;
+  links?: NodeLink[];
   alias?: string;
   current: boolean;
   reachable: boolean;

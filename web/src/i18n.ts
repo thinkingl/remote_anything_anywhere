@@ -34,6 +34,10 @@ const zh: Record<string, string> = {
   cancel: "取消",
   State: "状态",
   Detail: "详情",
+  Topology: "拓扑",
+  Nodes: "节点",
+  Version: "版本",
+  "No cluster view yet.": "还没有集群视图。",
 
   // overview
   Node: "节点",

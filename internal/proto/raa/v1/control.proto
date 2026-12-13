@@ -212,9 +212,15 @@ message InfoResource {
   map<string, string> params = 6;
 }
 
+message LinkInfo {
+  string peer_id = 1;
+  string mode = 2;   // quic | tcp | relay
+}
+
 message InfoReply {
   string node_id = 1;
   repeated InfoResource resources = 2;
+  repeated LinkInfo links = 9;
   string version = 6;
   string goos = 7;
   string goarch = 8;

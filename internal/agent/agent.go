@@ -399,6 +399,33 @@ func (a *Agent) handleRelay(ctx context.Context, link transport.Link, stream tra
 	a.record(self, "net.data", "ok", targetID.Raw())
 }
 
+// LinksSnapshot reports peer id → mode for the console's topology.
+func (a *Agent) LinksSnapshot() map[string]string {
+	a.linksMu.Lock()
+	defer a.linksMu.Unlock()
+	out := make(map[string]string, len(a.links))
+	for peer, list := range a.links {
+		if len(list) > 0 {
+			out[peer] = list[0].Mode()
+		}
+	}
+	return out
+}
+
+// linkReports describes this node's live links, for the topology view.
+func (a *Agent) linkReports() []*raav1.LinkInfo {
+	a.linksMu.Lock()
+	defer a.linksMu.Unlock()
+	out := make([]*raav1.LinkInfo, 0, len(a.links))
+	for peer, list := range a.links {
+		if len(list) == 0 {
+			continue
+		}
+		out = append(out, &raav1.LinkInfo{PeerId: peer, Mode: list[0].Mode()})
+	}
+	return out
+}
+
 // handleInfoPush stores a manifest a peer reported about itself.
 func (a *Agent) handleInfoPush(link transport.Link, stream transport.Stream, push *raav1.InfoPush) {
 	if a.Collector == nil {
@@ -443,7 +470,9 @@ func (a *Agent) handleInfoPush(link transport.Link, stream transport.Stream, pus
 // kinds and titles, never local paths or ports.
 func (a *Agent) handleInfo(stream transport.Stream) {
 	names := names.Load(a.Node.Store)
+	links := a.linkReports()
 	reply := &raav1.InfoReply{
+		Links:         links,
 		NodeId:        a.Node.ID.ID.Raw(),
 		Version:       a.Version,
 		Goos:          runtime.GOOS,

@@ -399,6 +399,7 @@ func cmdServe(layout paths.Layout, cfg *config.Config, args []string, stdout, st
 		Pairing:   pairMgr,
 		Cluster:   agg,
 		DataDir:   layout.DataRoot,
+		SelfLinks: ag.LinksSnapshot,
 		Advertise: advertise,
 	}, *consoleAddr)
 	if err != nil {

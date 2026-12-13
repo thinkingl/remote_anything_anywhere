@@ -32,6 +32,8 @@ type Config struct {
 	Cluster *clusterinfo.Aggregator
 	// DataDir locates artifacts for jobs started from the console.
 	DataDir string
+	// SelfLinks reports this node's live links, for the topology.
+	SelfLinks func() map[string]string
 	// Advertise is what invites tell the joiner to dial.
 	Advertise []string
 
@@ -376,6 +378,10 @@ func Handler(cfg Config) http.Handler {
 			Operations []string          `json:"operations"`
 			Params     map[string]string `json:"params,omitempty"`
 		}
+		type linkView struct {
+			PeerID string `json:"peer_id"`
+			Mode   string `json:"mode"`
+		}
 		type nodeView struct {
 			NodeID    string         `json:"node_id"`
 			Name      string         `json:"name,omitempty"`
@@ -385,6 +391,7 @@ func Handler(cfg Config) http.Handler {
 			Version   string         `json:"version,omitempty"`
 			OS        string         `json:"os,omitempty"`
 			Arch      string         `json:"arch,omitempty"`
+			Links     []linkView     `json:"links"`
 			Error     string         `json:"error,omitempty"`
 			Resources []resourceView `json:"resources"`
 		}
@@ -392,6 +399,14 @@ func Handler(cfg Config) http.Handler {
 		out := make([]nodeView, 0, len(nodes))
 		for _, n := range nodes {
 			v := nodeView{NodeID: n.NodeID.Raw(), Name: n.Name, Alias: n.Alias, Current: n.Current, Reachable: n.Reachable, Error: n.Error, Version: n.Version, OS: n.OS, Arch: n.Arch}
+			if n.Current && cfg.SelfLinks != nil {
+				for peer, mode := range cfg.SelfLinks() {
+					v.Links = append(v.Links, linkView{PeerID: peer, Mode: mode})
+				}
+			}
+			for _, l := range n.Links {
+				v.Links = append(v.Links, linkView{PeerID: l.Peer.Raw(), Mode: l.Mode})
+			}
 			for _, m := range n.Resources {
 				v.Resources = append(v.Resources, resourceView{
 					ID: m.ID, Kind: m.Kind, Title: m.Title,

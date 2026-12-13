@@ -29,6 +29,12 @@ const (
 	pushTTL = 30 * time.Second
 )
 
+// Link is one connection a node reports.
+type Link struct {
+	Peer identity.NodeID
+	Mode string
+}
+
 // NodeInfo is one node as the console sees it.
 type NodeInfo struct {
 	NodeID identity.NodeID
@@ -41,6 +47,9 @@ type NodeInfo struct {
 	Version   string
 	OS        string
 	Arch      string
+	// Links are the connections this node reports to other nodes, used to
+	// draw the topology. They are that node's own view, not our guess.
+	Links     []Link
 	Resources []resource.Manifest
 }
 
@@ -276,6 +285,13 @@ func (a *Aggregator) fetchInto(ctx context.Context, p store.Peer, info NodeInfo)
 	info.OS = reply.GetGoos()
 	info.Arch = reply.GetGoarch()
 	info.Resources = out
+	for _, l := range reply.GetLinks() {
+		peer, err := identity.ParseNodeID(l.GetPeerId())
+		if err != nil {
+			continue
+		}
+		info.Links = append(info.Links, Link{Peer: peer, Mode: l.GetMode()})
+	}
 	return info, nil
 }
 
