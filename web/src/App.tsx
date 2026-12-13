@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, ApiError } from "./api";
+import { LangContext, LANGUAGES, initialLang, useT, type Lang } from "./i18n";
 import type { AuditEntry, ClusterNode, Grant, Peer, Resource, SelfInfo } from "./api";
 
 type Tab = "overview" | "peers" | "resources" | "grants" | "audit";
@@ -24,13 +25,17 @@ function when(micros: number): string {
   return new Date(micros / 1000).toLocaleString();
 }
 
-function since(micros: number): string {
-  if (!micros) return "never expires";
-  const d = new Date(micros / 1000);
-  return d.getTime() < Date.now() ? `expired ${d.toLocaleString()}` : `until ${d.toLocaleString()}`;
+function since(micros: number, t: (key: string, vars?: Record<string, string | number>) => string): string {
+  if (!micros) return t("never expires");
+  const d = new Date(micros / 1000).toLocaleString();
+  return d && new Date(micros / 1000).getTime() < Date.now()
+    ? t("expired {time}", { time: d })
+    : t("until {time}", { time: d });
 }
 
 export default function App() {
+  const t = useT();
+  const [lang, setLang] = useState<Lang>(initialLang);
   const [tab, setTab] = useState<Tab>("overview");
   const [self, setSelf] = useState<SelfInfo | null>(null);
   const [peers, setPeers] = useState<Peer[]>([]);
@@ -44,6 +49,11 @@ export default function App() {
   const [audit, setAudit] = useState<AuditEntry[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    localStorage.setItem("raa.lang", lang);
+    document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+  }, [lang]);
 
   const refresh = useCallback(async () => {
     try {
@@ -95,32 +105,43 @@ export default function App() {
   );
 
   return (
+    <LangContext.Provider value={{ lang, setLang }}>
     <main>
       <header>
         <h1>Remote Anything Anywhere</h1>
         <span className="muted">
           {self ? (
             <>
-              {nodeName || "unnamed node"} <span className="mono">({groupID(self.node_id)})</span>
-              {" · "}{clusterName || "unnamed cluster"}
+              {nodeName || t("unnamed node")} <span className="mono">({groupID(self.node_id)})</span>
+              {" · "}{clusterName || t("unnamed cluster")}
               {" · "}v{self.version}
             </>
           ) : (
-            "connecting…"
+            t("connecting…")
           )}
         </span>
+        <select
+          aria-label="language"
+          value={lang}
+          onChange={(e) => setLang(e.target.value as Lang)}
+          style={{ marginLeft: "auto" }}
+        >
+          {LANGUAGES.map((l) => (
+            <option key={l.id} value={l.id}>{l.label}</option>
+          ))}
+        </select>
       </header>
 
       {error && <div className="error">{error}</div>}
 
       <nav>
-        {TABS.map((t) => (
+        {TABS.map((item) => (
           <button
-            key={t.id}
-            aria-selected={tab === t.id}
-            onClick={() => setTab(t.id)}
+            key={item.id}
+            aria-selected={tab === item.id}
+            onClick={() => setTab(item.id)}
           >
-            {t.label}
+            {t(item.label)}
           </button>
         ))}
       </nav>
@@ -162,6 +183,7 @@ export default function App() {
       )}
       {tab === "audit" && <Audit entries={audit} />}
     </main>
+    </LangContext.Provider>
   );
 }
 
@@ -180,43 +202,53 @@ function Overview({
     () => peers.filter((p) => p.relation === "cluster").length,
     [peers],
   );
-  if (!self) return <div className="empty">Loading…</div>;
+  const t = useT();
+  if (!self) return <div className="empty">{t("Loading…")}</div>;
   return (
     <>
       <dl className="meta">
-        <dt className="muted">Node</dt>
+        <dt className="muted">{t("Node")}</dt>
         <dd className="mono">{groupID(self.node_id)}</dd>
-        <dt className="muted">Cluster</dt>
+        <dt className="muted">{t("Cluster")}</dt>
         <dd className="mono">{self.cluster_id}</dd>
-        <dt className="muted">Public key</dt>
+        <dt className="muted">{t("Public key")}</dt>
         <dd className="mono">{self.public_key}</dd>
-        <dt className="muted">Peers</dt>
+        <dt className="muted">{t("Peers count")}</dt>
         <dd>
-          {peers.length} total · {clusterMembers} in this cluster ·{" "}
-          {peers.length - clusterMembers} friends
+          {t("{total} total · {cluster} in this cluster · {friends} friends", {
+            total: peers.length,
+            cluster: clusterMembers,
+            friends: peers.length - clusterMembers,
+          })}
         </dd>
-        <dt className="muted">Resources</dt>
-        <dd>{resources.length} shared</dd>
-        <dt className="muted">Grants</dt>
-        <dd>{grants.length} issued</dd>
+        <dt className="muted">{t("Resources count")}</dt>
+        <dd>{t("{n} shared", { n: resources.length })}</dd>
+        <dt className="muted">{t("Grants count")}</dt>
+        <dd>{t("{n} issued", { n: grants.length })}</dd>
       </dl>
     </>
   );
 }
 
 function Peers({ peers }: { peers: Peer[] }) {
+  const t = useT();
   if (peers.length === 0) {
-    return <div className="empty">No peers yet. Run <code>raa invite</code> on this node and <code>raa pair</code> on the other.</div>;
+    return (
+      <div className="empty">
+        {t("No peers yet. Run")} <code>raa invite</code> {t("on this node and")}{" "}
+        <code>raa pair</code> {t("on the other.")}
+      </div>
+    );
   }
   return (
     <table>
       <thead>
         <tr>
-          <th>Node</th>
-          <th>Relation</th>
-          <th>Alias</th>
-          <th>Last address</th>
-          <th>Added</th>
+          <th>{t("Node")}</th>
+          <th>{t("Relation")}</th>
+          <th>{t("Alias")}</th>
+          <th>{t("Last address")}</th>
+          <th>{t("Added")}</th>
         </tr>
       </thead>
       <tbody>
@@ -249,6 +281,7 @@ function NamesForm({
   onClusterName: (v: string) => void;
   onSaved: () => void;
 }) {
+  const t = useT();
   const [message, setMessage] = useState("");
   async function save() {
     try {
@@ -261,20 +294,20 @@ function NamesForm({
   }
   return (
     <section style={{ marginBottom: "1.5rem", border: "1px solid #2a2f3a", borderRadius: 6, padding: "0.75rem" }}>
-      <h3 style={{ fontSize: "0.95rem", margin: "0 0 0.5rem" }}>Names</h3>
+      <h3 style={{ fontSize: "0.95rem", margin: "0 0 0.5rem" }}>{t("Names")}</h3>
       <div className="muted" style={{ fontSize: "0.85em", marginBottom: "0.5rem" }}>
-        Display names only. The node id and cluster id stay the real identity.
+        {t("Display names only. The node id and cluster id stay the real identity.")}
       </div>
       <label style={{ display: "block", marginBottom: "0.4rem" }}>
-        node name{" "}
-        <input value={nodeName} onChange={(e) => onNodeName(e.target.value)} placeholder="living room pi" style={{ width: "16rem" }} />
+        {t("node name")}{" "}
+        <input value={nodeName} onChange={(e) => onNodeName(e.target.value)} placeholder={t("living room pi")} style={{ width: "16rem" }} />
       </label>
       <label style={{ display: "block", marginBottom: "0.5rem" }}>
-        cluster name{" "}
-        <input value={clusterName} onChange={(e) => onClusterName(e.target.value)} placeholder="my home" style={{ width: "16rem" }} />
+        {t("cluster name")}{" "}
+        <input value={clusterName} onChange={(e) => onClusterName(e.target.value)} placeholder={t("my home")} style={{ width: "16rem" }} />
       </label>
-      <button onClick={save}>save</button>
-      {message && <span className="muted" style={{ marginLeft: "0.75rem" }}>{message}</span>}
+      <button onClick={save}>{t("save")}</button>
+      {message && <span className="muted" style={{ marginLeft: "0.75rem" }}>{t(message)}</span>}
     </section>
   );
 }
@@ -292,6 +325,7 @@ function PublicEntryForm({
   onRoles: (v: string) => void;
   onSaved: () => void;
 }) {
+  const t = useT();
   const [message, setMessage] = useState("");
 
   async function save() {
@@ -318,12 +352,12 @@ function PublicEntryForm({
 
   return (
     <section style={{ marginBottom: "1.5rem", border: "1px solid #2a2f3a", borderRadius: 6, padding: "0.75rem" }}>
-      <h3 style={{ fontSize: "0.95rem", margin: "0 0 0.5rem" }}>Public entry</h3>
+      <h3 style={{ fontSize: "0.95rem", margin: "0 0 0.5rem" }}>{t("Public entry")}</h3>
       <div className="muted" style={{ fontSize: "0.85em", marginBottom: "0.5rem" }}>
-        Where other nodes reach this one from the internet. Nothing can discover this for you, so declare it here.
+        {t("Where other nodes reach this one from the internet. Nothing can discover this for you, so declare it here.")}
       </div>
       <label style={{ display: "block", marginBottom: "0.4rem" }}>
-        addresses{" "}
+        {t("addresses")}{" "}
         <input
           value={addresses}
           onChange={(e) => onAddresses(e.target.value)}
@@ -332,7 +366,7 @@ function PublicEntryForm({
         />
       </label>
       <label style={{ display: "block", marginBottom: "0.5rem" }}>
-        roles{" "}
+        {t("roles")}{" "}
         <input
           value={roles}
           onChange={(e) => onRoles(e.target.value)}
@@ -340,14 +374,15 @@ function PublicEntryForm({
           style={{ width: "12rem" }}
         />
       </label>
-      <button onClick={save}>save</button>{" "}
-      <button onClick={remove}>delete</button>
-      {message && <span className="muted" style={{ marginLeft: "0.75rem" }}>{message}</span>}
+      <button onClick={save}>{t("save")}</button>{" "}
+      <button onClick={remove}>{t("delete")}</button>
+      {message && <span className="muted" style={{ marginLeft: "0.75rem" }}>{t(message)}</span>}
     </section>
   );
 }
 
 function Resources({ nodes, resources }: { nodes: ClusterNode[]; resources: Resource[] }) {
+  const t = useT();
   // The cluster view is authoritative when it is available; the local list is
   // the fallback for a node that has not been added to a cluster yet.
   const groups: ClusterNode[] =
@@ -360,24 +395,24 @@ function Resources({ nodes, resources }: { nodes: ClusterNode[]; resources: Reso
       {groups.map((n) => (
         <section key={n.node_id || "local"} style={{ marginBottom: "1.5rem" }}>
           <h3 style={{ fontSize: "0.95rem", margin: "0 0 0.4rem" }}>
-            <span className="mono">{n.node_id ? groupID(n.node_id) : "this node"}</span>
-            {n.current && <span className="tag" style={{ marginLeft: "0.5rem" }}>current</span>}
-            {!n.reachable && <span className="tag" style={{ marginLeft: "0.5rem" }}>unreachable</span>}
+            <span className="mono">{n.node_id ? groupID(n.node_id) : t("this node")}</span>
+            {n.current && <span className="tag" style={{ marginLeft: "0.5rem" }}>{t("current")}</span>}
+            {!n.reachable && <span className="tag" style={{ marginLeft: "0.5rem" }}>{t("unreachable")}</span>}
             {n.alias && <span className="muted" style={{ marginLeft: "0.5rem" }}>{n.alias}</span>}
           </h3>
           {!n.reachable ? (
-            <div className="muted" style={{ fontSize: "0.9em" }}>{n.error || "no route to this node"}</div>
+            <div className="muted" style={{ fontSize: "0.9em" }}>{n.error || t("no route to this node")}</div>
           ) : n.resources.length === 0 ? (
-            <div className="muted" style={{ fontSize: "0.9em" }}>shares nothing</div>
+            <div className="muted" style={{ fontSize: "0.9em" }}>{t("shares nothing")}</div>
           ) : (
             <table>
               <thead>
                 <tr>
-                  <th>ID</th>
-                  <th>Kind</th>
-                  <th>Title</th>
-                  <th>Visibility</th>
-                  <th>Operations</th>
+                  <th>{t("ID")}</th>
+                  <th>{t("Kind")}</th>
+                  <th>{t("Title")}</th>
+                  <th>{t("Visibility")}</th>
+                  <th>{t("Operations")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -414,6 +449,7 @@ function GrantsTab({
   onGrant: (peer: string, resource: string, ttl: number) => void;
   onRevoke: (peer: string, resource: string) => void;
 }) {
+  const t = useT();
   const [peer, setPeer] = useState("");
   const [resource, setResource] = useState("");
   const [ttl, setTtl] = useState(3600);
@@ -424,9 +460,9 @@ function GrantsTab({
     <>
       <div style={{ display: "flex", gap: "0.5rem", alignItems: "end", marginBottom: "1.25rem", flexWrap: "wrap" }}>
         <label>
-          <div className="muted">Friend</div>
+          <div className="muted">{t("Friend")}</div>
           <select value={peer} onChange={(e) => setPeer(e.target.value)}>
-            <option value="">select…</option>
+            <option value="">{t("select…")}</option>
             {friends.map((p) => (
               <option key={p.node_id} value={p.node_id}>
                 {groupID(p.node_id)}
@@ -435,9 +471,9 @@ function GrantsTab({
           </select>
         </label>
         <label>
-          <div className="muted">Resource</div>
+          <div className="muted">{t("Resource")}</div>
           <select value={resource} onChange={(e) => setResource(e.target.value)}>
-            <option value="">select…</option>
+            <option value="">{t("select…")}</option>
             {resources.map((r) => (
               <option key={r.id} value={r.id}>
                 {r.id}
@@ -446,11 +482,11 @@ function GrantsTab({
           </select>
         </label>
         <label>
-          <div className="muted">TTL</div>
+          <div className="muted">{t("TTL")}</div>
           <select value={ttl} onChange={(e) => setTtl(Number(e.target.value))}>
-            <option value={3600}>1 hour</option>
-            <option value={86400}>1 day</option>
-            <option value={0}>no expiry</option>
+            <option value={3600}>{t("1 hour")}</option>
+            <option value={86400}>{t("1 day")}</option>
+            <option value={0}>{t("no expiry")}</option>
           </select>
         </label>
         <button
@@ -462,19 +498,19 @@ function GrantsTab({
             setResource("");
           }}
         >
-          Grant
+          {t("Grant")}
         </button>
       </div>
 
       {grants.length === 0 ? (
-        <div className="empty">No grants issued.</div>
+        <div className="empty">{t("No grants issued.")}</div>
       ) : (
         <table>
           <thead>
             <tr>
-              <th>Peer</th>
-              <th>Resource</th>
-              <th>Validity</th>
+              <th>{t("Peer")}</th>
+              <th>{t("Resource")}</th>
+              <th>{t("Validity")}</th>
               <th />
             </tr>
           </thead>
@@ -483,14 +519,14 @@ function GrantsTab({
               <tr key={`${g.peer_id}/${g.resource_id}`}>
                 <td className="mono">{groupID(g.peer_id)}</td>
                 <td className="mono">{g.resource_id}</td>
-                <td className="muted">{since(g.expires_at)}</td>
+                <td className="muted">{since(g.expires_at, t)}</td>
                 <td>
                   <button
                     className="action"
                     disabled={busy}
                     onClick={() => onRevoke(g.peer_id, g.resource_id)}
                   >
-                    Revoke
+                    {t("Revoke")}
                   </button>
                 </td>
               </tr>
@@ -503,16 +539,17 @@ function GrantsTab({
 }
 
 function Audit({ entries }: { entries: AuditEntry[] }) {
-  if (entries.length === 0) return <div className="empty">No audit entries.</div>;
+  const t = useT();
+  if (entries.length === 0) return <div className="empty">{t("No audit entries.")}</div>;
   return (
     <table>
       <thead>
         <tr>
-          <th>When</th>
-          <th>Action</th>
-          <th>Actor</th>
-          <th>Target</th>
-          <th>Result</th>
+          <th>{t("When")}</th>
+          <th>{t("Action")}</th>
+          <th>{t("Actor")}</th>
+          <th>{t("Target")}</th>
+          <th>{t("Result")}</th>
         </tr>
       </thead>
       <tbody>
