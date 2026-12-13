@@ -26,6 +26,7 @@ import (
 	"github.com/thinkingl/remote_anything_anywhere/internal/config"
 	"github.com/thinkingl/remote_anything_anywhere/internal/console"
 	"github.com/thinkingl/remote_anything_anywhere/internal/identity"
+	"github.com/thinkingl/remote_anything_anywhere/internal/jobs"
 	"github.com/thinkingl/remote_anything_anywhere/internal/names"
 	"github.com/thinkingl/remote_anything_anywhere/internal/node"
 	"github.com/thinkingl/remote_anything_anywhere/internal/pairing"
@@ -65,6 +66,7 @@ Commands:
   punch --via <addr>  attempt a direct connection to a NATed peer
   forward --peer <id> expose a peer's tunnelled TCP port locally (e.g. SSH)
   upgrade --peer <id> push a binary to a cluster member and install it
+  job [list|show|cancel]  inspect durable jobs
   peers               list remembered peers
   grant --peer <id>   grant a peer access to a resource (use --revoke to remove)
   version             print the version
@@ -166,6 +168,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return cmdForward(layout, cmdArgs, stdout, stderr)
 	case "upgrade":
 		return cmdUpgrade(layout, cmdArgs, stdout, stderr)
+	case "job":
+		return cmdJob(layout, cmdArgs, stdout, stderr)
 	case "peers":
 		return cmdPeers(layout, stdout, stderr)
 	case "grant":
@@ -416,6 +420,11 @@ func cmdServe(layout paths.Layout, cfg *config.Config, args []string, stdout, st
 	fmt.Fprintf(stdout, "console:  http://%s\n", consoleSrv.Addr())
 
 	go pushInfoLoop(ctx, n, registry, agg)
+
+	// Durable jobs: the plan lives in the database, so a restart in the middle
+	// of one (including a self-upgrade) resumes instead of losing the work.
+	worker := &jobs.Worker{ID: n.ID, Store: n.Store, Version: version, DataDir: layout.DataRoot, Unit: *unit}
+	go worker.Run(ctx)
 
 	if *relayAddr != "" {
 		peers, err := n.Store.ListPeers()
@@ -1326,6 +1335,7 @@ func cmdUpgrade(layout paths.Layout, args []string, stdout, stderr io.Writer) in
 	var artifacts stringList
 	fs.Var(&artifacts, "artifact", "goos/goarch=path, repeatable (with --cluster)")
 	perNode := fs.Duration("wait", 2*time.Minute, "how long to wait for a node to come back")
+	follow := fs.Bool("follow", true, "follow the job until it finishes")
 	timeout := fs.Duration("timeout", 15*time.Minute, "overall timeout")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -1335,7 +1345,7 @@ func cmdUpgrade(layout paths.Layout, args []string, stdout, stderr io.Writer) in
 			fmt.Fprintln(stderr, "raa: --cluster requires --version and at least one --artifact goos/goarch=path")
 			return 2
 		}
-		return upgradeCluster(layout, *version, artifacts, *via, *perNode, *timeout, stdout, stderr)
+		return enqueueClusterUpgrade(layout, *version, artifacts, *via, int(perNode.Seconds()), *follow, *timeout, stdout, stderr)
 	}
 	if *peer == "" || *file == "" {
 		fmt.Fprintln(stderr, "raa: upgrade requires --peer and --file, or --cluster")

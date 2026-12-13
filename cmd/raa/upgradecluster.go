@@ -2,29 +2,44 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
-	"github.com/thinkingl/remote_anything_anywhere/internal/node"
+	"github.com/thinkingl/remote_anything_anywhere/internal/jobs"
 	"github.com/thinkingl/remote_anything_anywhere/internal/paths"
-	raav1 "github.com/thinkingl/remote_anything_anywhere/internal/proto/raav1"
 	"github.com/thinkingl/remote_anything_anywhere/internal/store"
-	"github.com/thinkingl/remote_anything_anywhere/internal/transport"
-	"github.com/thinkingl/remote_anything_anywhere/internal/wire"
 )
 
-// upgradeCluster upgrades cluster members one at a time.
+// enqueueClusterUpgrade records the job and lets the running node execute it.
 //
-// Serial by design: if an upgrade went wrong on every node at once there would
-// be no working node left to fix it from. One at a time keeps a working path
-// open at all times.
-func upgradeCluster(layout paths.Layout, version string, artifacts stringList, via string, perNode, timeout time.Duration, stdout, stderr io.Writer) int {
-	payloads := map[string][]byte{}
+// The CLI does not perform the upgrade itself: it writes the task down, which
+// is what lets the work continue if the orchestrating process dies -- including
+// when the last step upgrades that very process.
+func enqueueClusterUpgrade(layout paths.Layout, version string, artifacts stringList, via string, waitSeconds int, follow bool, timeout time.Duration, stdout, stderr io.Writer) int {
+	id, st, err := openStoreWithoutLock(layout)
+	if err != nil {
+		fmt.Fprintf(stderr, "raa: %v\n", err)
+		return 1
+	}
+	defer st.Close()
+
+	jobID := "upg-" + randomSuffix()
+	dir := filepath.Join(layout.DataRoot, "artifacts", jobID)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		fmt.Fprintf(stderr, "raa: %v\n", err)
+		return 1
+	}
+
+	spec := jobs.Spec{Version: version, Via: via, WaitSeconds: waitSeconds, Artifacts: map[string]jobs.Artifact{}}
 	for _, entry := range artifacts {
 		key, path, ok := splitArtifact(entry)
 		if !ok {
@@ -36,194 +51,138 @@ func upgradeCluster(layout paths.Layout, version string, artifacts stringList, v
 			fmt.Fprintf(stderr, "raa: read %s: %v\n", path, err)
 			return 1
 		}
-		payloads[key] = body
+		dst := filepath.Join(dir, strings.ReplaceAll(key, "/", "-"))
+		if err := os.WriteFile(dst, body, 0o755); err != nil {
+			fmt.Fprintf(stderr, "raa: store artifact: %v\n", err)
+			return 1
+		}
+		sum := sha256.Sum256(body)
+		spec.Artifacts[key] = jobs.Artifact{Path: dst, Sha256: hex.EncodeToString(sum[:])}
 	}
 
-	n, err := node.Open(layout, node.Options{})
-	if err != nil {
-		fmt.Fprintf(stderr, "raa: %v\n", err)
-		return 1
-	}
-	defer n.Close()
-
-	peers, err := n.Store.ListPeers()
+	peers, err := st.ListPeers()
 	if err != nil {
 		fmt.Fprintf(stderr, "raa: %v\n", err)
 		return 1
 	}
 	sort.Slice(peers, func(i, j int) bool { return peers[i].NodeID < peers[j].NodeID })
 
+	var steps []store.StepSpec
+	for _, p := range peers {
+		if p.Relation != store.RelationCluster || p.NodeID == id.ID {
+			continue
+		}
+		steps = append(steps, store.StepSpec{NodeID: p.NodeID.Raw(), Kind: "peer"})
+	}
+	// Self last: this is the step that may stop the process running the job.
+	steps = append(steps, store.StepSpec{NodeID: id.ID.Raw(), Kind: "self"})
+
+	body, _ := json.Marshal(spec)
+	if err := st.CreateJob(jobID, jobs.KindClusterUpgrade, string(body), steps); err != nil {
+		fmt.Fprintf(stderr, "raa: %v\n", err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "job %s queued: %d steps, target %s\n", jobID, len(steps), version)
+
+	if !follow {
+		fmt.Fprintln(stdout, "the node executes it while running; see `raa job show "+jobID+"`")
+		return 0
+	}
+	return followJob(st, jobID, timeout, stdout, stderr)
+}
+
+// followJob reports progress until the job finishes or the timeout expires.
+func followJob(st *store.Store, jobID string, timeout time.Duration, stdout, stderr io.Writer) int {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-
-	var upgraded, skipped, failed int
-	for _, p := range peers {
-		if p.Relation != store.RelationCluster || p.NodeID == n.ID.ID {
-			continue
-		}
-		status, err := upgradeOne(ctx, n, p, version, payloads, via, perNode, stdout, stderr)
-		switch {
-		case err != nil:
-			failed++
-			fmt.Fprintf(stderr, "raa: %s: %v\n", p.NodeID, err)
-			fmt.Fprintf(stderr, "raa: stopping; %d upgraded, %d skipped before this failure\n", upgraded, skipped)
-			return 1
-		case status == "":
-			skipped++
-		default:
-			upgraded++
-			fmt.Fprintf(stdout, "%s: %s\n", p.NodeID, status)
-		}
-	}
-
-	fmt.Fprintf(stdout, "\n%d upgraded, %d skipped\n", upgraded, skipped)
-	fmt.Fprintln(stdout, "this node was not upgraded: a node cannot restart itself while orchestrating. Upgrade it last, from another node.")
-	return 0
-}
-
-// upgradeOne returns a short status, or "" when the node was skipped.
-func upgradeOne(ctx context.Context, n *node.Node, p store.Peer, version string, payloads map[string][]byte, via string, wait time.Duration, stdout, stderr io.Writer) (string, error) {
-	link, err := dialPeer(ctx, n, p, via)
-	if err != nil {
-		// Unreachable is skipped, not fatal -- but it is reported, because a
-		// silent skip looks like a node that was upgraded.
-		fmt.Fprintf(stderr, "  %s: skipped, unreachable: %v\n", p.NodeID, err)
-		return "", nil
-	}
-	info, err := fetchInfo(ctx, link)
-	link.Close()
-	if err != nil {
-		fmt.Fprintf(stderr, "  %s: skipped, no info: %v\n", p.NodeID, err)
-		return "", nil
-	}
-	if info.GetVersion() == version {
-		return "already at " + version, nil
-	}
-	key := info.GetGoos() + "/" + info.GetGoarch()
-	payload, ok := payloads[key]
-	if !ok {
-		return "", fmt.Errorf("no artifact for %s (node runs %s)", key, info.GetVersion())
-	}
-
-	sctx, cancel := context.WithTimeout(ctx, wait)
-	defer cancel()
-	link, err = dialPeer(sctx, n, p, via)
-	if err != nil {
-		return "", fmt.Errorf("reconnect for upgrade: %w", err)
-	}
-	detail, err := pushUpgrade(sctx, link, payload, version)
-	link.Close()
-	if err != nil {
-		return "", err
-	}
-	if detail != "installed" {
-		return "", fmt.Errorf("not installed: %s", detail)
-	}
-
-	// Wait for it to come back at the new version. Reporting success on the
-	// install alone would call an upgrade done before the node is serving again.
-	deadline := time.Now().Add(wait)
-	for time.Now().Before(deadline) {
-		if ctx.Err() != nil {
-			return "", ctx.Err()
-		}
-		time.Sleep(2 * time.Second)
-		l, err := dialPeer(sctx, n, p, via)
+	last := map[int]string{}
+	for {
+		job, steps, err := st.LoadJob(jobID)
 		if err != nil {
-			continue
+			fmt.Fprintf(stderr, "raa: %v\n", err)
+			return 1
 		}
-		got, err := fetchInfo(sctx, l)
-		l.Close()
-		if err == nil && got.GetVersion() == version {
-			return "upgraded " + info.GetVersion() + " → " + version, nil
-		}
-	}
-	return "", fmt.Errorf("did not come back at %s within %s", version, wait)
-}
-
-func dialPeer(ctx context.Context, n *node.Node, p store.Peer, via string) (transport.Link, error) {
-	// Direct first: the relay cannot relay to itself, and a peer with a
-	// reachable address needs no detour. Fall back to the relay otherwise.
-	var lastErr error
-	if p.LastAddr != "" {
-		// Auto tries QUIC then TCP: a node reachable only over TCP must not be
-		// written off as unreachable.
-		dctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-		link, err := transport.DialWithRetryMode(dctx, p.LastAddr, n.ID, transport.ModeAuto, 1)
-		cancel()
-		if err == nil {
-			return link, nil
-		}
-		lastErr = err
-	}
-	if via != "" {
-		// A relay stream the target has not opened yet is a timing problem, not
-		// a dead node; give it a few attempts.
-		for attempt := 0; attempt < 3; attempt++ {
-			link, err := transport.DialRelay(ctx, via, n.ID, p.NodeID)
-			if err == nil {
-				return link, nil
+		for _, s := range steps {
+			line := s.State + " " + s.Detail
+			if last[s.Idx] != line {
+				fmt.Fprintf(stdout, "  %-2d %-20s %-9s %s\n", s.Idx, s.NodeID, s.State, s.Detail)
+				last[s.Idx] = line
 			}
-			lastErr = err
-			time.Sleep(2 * time.Second)
+		}
+		switch job.State {
+		case store.JobDone:
+			fmt.Fprintf(stdout, "job %s done\n", jobID)
+			return 0
+		case store.JobFailed:
+			fmt.Fprintf(stderr, "job %s failed: %s\n", jobID, job.Error)
+			return 1
+		}
+		select {
+		case <-ctx.Done():
+			fmt.Fprintf(stderr, "raa: job %s still running; check later with `raa job show %s`\n", jobID, jobID)
+			return 1
+		case <-time.After(2 * time.Second):
 		}
 	}
-	if lastErr == nil {
-		lastErr = fmt.Errorf("no address")
-	}
-	return nil, lastErr
 }
 
-func fetchInfo(ctx context.Context, link transport.Link) (*raav1.InfoReply, error) {
-	stream, err := link.OpenStream(ctx)
+func cmdJob(layout paths.Layout, args []string, stdout, stderr io.Writer) int {
+	_, st, err := openStoreWithoutLock(layout)
 	if err != nil {
-		return nil, err
+		fmt.Fprintf(stderr, "raa: %v\n", err)
+		return 1
 	}
-	defer stream.Close()
-	_ = stream.SetDeadline(time.Now().Add(5 * time.Second))
-	if err := wire.WriteFrame(stream, &raav1.StreamOpen{Kind: &raav1.StreamOpen_Info{Info: &raav1.InfoRequest{}}}); err != nil {
-		return nil, err
-	}
-	var reply raav1.InfoReply
-	if err := wire.ReadFrame(stream, &reply); err != nil {
-		return nil, err
-	}
-	return &reply, nil
-}
+	defer st.Close()
 
-func pushUpgrade(ctx context.Context, link transport.Link, payload []byte, version string) (string, error) {
-	stream, err := link.OpenStream(ctx)
-	if err != nil {
-		return "", err
+	if len(args) == 0 || args[0] == "list" {
+		list, err := st.ListJobs()
+		if err != nil {
+			fmt.Fprintf(stderr, "raa: %v\n", err)
+			return 1
+		}
+		if len(list) == 0 {
+			fmt.Fprintln(stdout, "no jobs")
+			return 0
+		}
+		for _, j := range list {
+			fmt.Fprintf(stdout, "%s  %-16s %-8s %s\n", j.ID, j.Kind, j.State, j.Error)
+		}
+		return 0
 	}
-	defer stream.Close()
 
-	sumRaw := sha256.Sum256(payload)
-	sum := hex.EncodeToString(sumRaw[:])
-	req := &raav1.StreamOpen{Kind: &raav1.StreamOpen_Manage{Manage: &raav1.ManageRequest{
-		Op: "upgrade", Version: version, Sha256: sum, Size: int64(len(payload)),
-	}}}
-	if err := wire.WriteFrame(stream, req); err != nil {
-		return "", err
-	}
-	const chunk = 32 << 10
-	for off := 0; off < len(payload); off += chunk {
-		end := off + chunk
-		if end > len(payload) {
-			end = len(payload)
+	switch args[0] {
+	case "show":
+		if len(args) < 2 {
+			fmt.Fprintln(stderr, "usage: raa job show <id>")
+			return 2
 		}
-		if err := wire.WriteFrame(stream, &raav1.ManageChunk{Data: payload[off:end], Last: end == len(payload)}); err != nil {
-			return "", err
+		job, steps, err := st.LoadJob(args[1])
+		if err != nil {
+			fmt.Fprintf(stderr, "raa: %v\n", err)
+			return 1
 		}
+		fmt.Fprintf(stdout, "%s %s %s\n", job.ID, job.Kind, job.State)
+		if job.Error != "" {
+			fmt.Fprintf(stdout, "  error: %s\n", job.Error)
+		}
+		for _, s := range steps {
+			fmt.Fprintf(stdout, "  %-2d %-20s %-9s %s\n", s.Idx, s.NodeID, s.State, s.Detail)
+		}
+		return 0
+	case "cancel":
+		if len(args) < 2 {
+			fmt.Fprintln(stderr, "usage: raa job cancel <id>")
+			return 2
+		}
+		if err := st.SetJobState(args[1], store.JobCanceled, "canceled by operator"); err != nil {
+			fmt.Fprintf(stderr, "raa: %v\n", err)
+			return 1
+		}
+		fmt.Fprintln(stdout, "canceled")
+		return 0
 	}
-	var reply raav1.ManageReply
-	if err := wire.ReadFrame(stream, &reply); err != nil {
-		return "", err
-	}
-	if !reply.GetOk() {
-		return "", fmt.Errorf("refused: %s", reply.GetError())
-	}
-	return reply.GetDetail(), nil
+	fmt.Fprintf(stderr, "raa: unknown job command %q\n", args[0])
+	return 2
 }
 
 func splitArtifact(entry string) (key, path string, ok bool) {
@@ -233,4 +192,10 @@ func splitArtifact(entry string) (key, path string, ok bool) {
 		}
 	}
 	return "", "", false
+}
+
+func randomSuffix() string {
+	buf := make([]byte, 4)
+	_, _ = rand.Read(buf)
+	return hex.EncodeToString(buf)
 }
