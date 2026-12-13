@@ -116,4 +116,32 @@ CREATE TABLE node_state (
 	value TEXT NOT NULL
 );
 `,
+
+	// v3: durable jobs. A task is written here before it runs, so a process
+	// that dies (including one that restarts itself during an upgrade) can
+	// pick the work up again instead of losing it.
+	`
+CREATE TABLE jobs (
+	id         TEXT PRIMARY KEY,
+	kind       TEXT NOT NULL,                  -- cluster_upgrade
+	state      TEXT NOT NULL,                  -- pending | running | done | failed | canceled
+	spec       TEXT NOT NULL,                  -- JSON: inputs, kept with the job
+	error      TEXT NOT NULL DEFAULT '',
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+CREATE INDEX jobs_state ON jobs (state, created_at);
+
+CREATE TABLE job_steps (
+	job_id     TEXT    NOT NULL REFERENCES jobs (id) ON DELETE CASCADE,
+	idx        INTEGER NOT NULL,
+	node_id    TEXT    NOT NULL,
+	kind       TEXT    NOT NULL,               -- peer | self
+	state      TEXT    NOT NULL,               -- pending | running | done | skipped | failed
+	attempts   INTEGER NOT NULL DEFAULT 0,
+	detail     TEXT    NOT NULL DEFAULT '',
+	updated_at INTEGER NOT NULL,
+	PRIMARY KEY (job_id, idx)
+);
+`,
 }
