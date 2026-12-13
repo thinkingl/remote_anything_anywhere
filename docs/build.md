@@ -57,7 +57,15 @@ export GOPROXY=https://mirrors.aliyun.com/goproxy/,direct
 ## 验证
 
 ```bash
-go test ./...
+make check      # go vet + go test + 前端组件测试
+make build      # 先跑 check，再构建
+```
+
+`make build` 依赖 `check`：**构建不会产出一个连自己测试都过不了的二进制**。前端测试在 `web/node_modules` 缺失时会明确提示跳过——静默通过比跳过更糟。
+
+```bash
+go test ./...          # 仅后端
+cd web && npm test     # 仅前端（vitest + jsdom）
 ```
 
 测试不依赖外部网络，也不需要真实设备：QUIC、TCP、配对、中继、隧道都在本机回环上验证。
