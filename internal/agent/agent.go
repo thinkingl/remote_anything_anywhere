@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"runtime"
+	"sort"
 	"sync"
 	"time"
 
@@ -68,6 +69,10 @@ type Agent struct {
 	// stops a short connection from taking the place of a long one: the long
 	// connection is only ever removed by its own close, not by someone else's.
 	links map[string][]transport.Link
+	// control marks the connection a peer declared persistent. It is preferred
+	// when opening a stream, so a durable channel is not left to win a race
+	// against short-lived ones.
+	control map[string]transport.Link
 }
 
 // relay returns the hub, creating it on first use.
@@ -176,6 +181,14 @@ func (a *Agent) handleStream(ctx context.Context, link transport.Link, stream tr
 	}
 	if req := opener.GetRelay(); req != nil {
 		a.handleRelay(ctx, link, stream, req)
+		return
+	}
+	if opener.GetControl() != nil {
+		// The peer says this connection is its persistent channel. Hold the
+		// stream open so the marking lives exactly as long as the channel.
+		a.markControl(peerID.Raw(), link)
+		defer a.unmarkControl(peerID.Raw(), link)
+		<-ctx.Done()
 		return
 	}
 	if opener.GetInfo() != nil {
@@ -297,8 +310,20 @@ func (a *Agent) Candidates(peer identity.NodeID) []transport.Link {
 	a.linksMu.Lock()
 	defer a.linksMu.Unlock()
 	list := a.links[peer.Raw()]
-	out := make([]transport.Link, len(list))
-	copy(out, list)
+	out := make([]transport.Link, 0, len(list))
+	if ctrl, ok := a.control[peer.Raw()]; ok {
+		out = append(out, ctrl)
+	}
+	for _, link := range list {
+		if link != a.control[peer.Raw()] {
+			out = append(out, link)
+		}
+	}
+	// Order by what a request should prefer: the persistent channel, then a
+	// direct connection, then a relay. Stable within each class.
+	sort.SliceStable(out, func(i, j int) bool {
+		return linkRank(out[i]) < linkRank(out[j])
+	})
 	if os.Getenv("RAA_DEBUG") != "" {
 		fmt.Fprintf(os.Stderr, "links: lookup %s -> %d candidates\n", peer, len(out))
 	}
@@ -310,6 +335,37 @@ func (a *Agent) Links() int {
 	a.linksMu.Lock()
 	defer a.linksMu.Unlock()
 	return len(a.links)
+}
+
+// linkRank orders link kinds by preference.
+func linkRank(link transport.Link) int {
+	if link == nil {
+		return 3
+	}
+	switch link.Mode() {
+	case "relay":
+		return 2
+	default:
+		return 1
+	}
+}
+
+// markControl records the connection a peer declared persistent.
+func (a *Agent) markControl(peer string, link transport.Link) {
+	a.linksMu.Lock()
+	defer a.linksMu.Unlock()
+	if a.control == nil {
+		a.control = map[string]transport.Link{}
+	}
+	a.control[peer] = link
+}
+
+func (a *Agent) unmarkControl(peer string, link transport.Link) {
+	a.linksMu.Lock()
+	defer a.linksMu.Unlock()
+	if a.control[peer] == link {
+		delete(a.control, peer)
+	}
 }
 
 // handleRelay pairs two peers and forwards opaque bytes between them.

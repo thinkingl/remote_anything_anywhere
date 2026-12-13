@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/thinkingl/remote_anything_anywhere/internal/identity"
-	raav1 "github.com/thinkingl/remote_anything_anywhere/internal/proto/raav1"
+	"github.com/thinkingl/remote_anything_anywhere/internal/peer"
 	"github.com/thinkingl/remote_anything_anywhere/internal/store"
 	"github.com/thinkingl/remote_anything_anywhere/internal/transport"
 	"github.com/thinkingl/remote_anything_anywhere/internal/upgrade"
@@ -109,38 +109,6 @@ func (w *Worker) runOnce(ctx context.Context) {
 	_ = w.Store.SetJobState(job.ID, store.JobDone, "")
 }
 
-// open returns a usable connection to a peer and what it reports.
-//
-// Existing connections are tried first, because a NATed node can only be
-// reached on a connection it opened. Each candidate is tried in turn: a
-// half-closed link must not make an online node look offline. A freshly dialled
-// link is owned by the caller and must be closed; an existing one is shared.
-func (w *Worker) open(ctx context.Context, p store.Peer, via string) (transport.Link, *raav1.InfoReply, bool, error) {
-	var lastErr error
-	if w.Links != nil {
-		for _, link := range w.Links(p.NodeID) {
-			info, err := upgrade.FetchInfo(ctx, link)
-			if err == nil {
-				return link, info, false, nil
-			}
-			lastErr = err
-		}
-	}
-	link, err := upgrade.Dial(ctx, w.ID, p, via)
-	if err != nil {
-		if lastErr != nil {
-			return nil, nil, false, fmt.Errorf("%v; %w", lastErr, err)
-		}
-		return nil, nil, false, err
-	}
-	info, err := upgrade.FetchInfo(ctx, link)
-	if err != nil {
-		link.Close()
-		return nil, nil, false, err
-	}
-	return link, info, true, nil
-}
-
 func (w *Worker) runPeer(ctx context.Context, job store.Job, spec Spec, step store.JobStep) error {
 	p, err := w.Store.GetPeer(mustParse(step.NodeID))
 	if err != nil {
@@ -149,7 +117,11 @@ func (w *Worker) runPeer(ctx context.Context, job store.Job, spec Spec, step sto
 	}
 	_ = w.Store.SetStepState(job.ID, step.Idx, store.StepRunning, "dialing", true)
 
-	link, info, owned, err := w.open(ctx, p, spec.Via)
+	peer := peer.New(p.NodeID, spec.Via, w.Links, func(ctx context.Context) (transport.Link, error) {
+		return upgrade.Dial(ctx, w.ID, p, spec.Via)
+	})
+
+	info, err := peer.Info(ctx)
 	if err != nil {
 		// Unreachable is skipped, not fatal: a cluster with one offline node
 		// must still be upgradeable.
@@ -157,9 +129,6 @@ func (w *Worker) runPeer(ctx context.Context, job store.Job, spec Spec, step sto
 		return nil
 	}
 	if info.GetVersion() == spec.Version {
-		if owned {
-			link.Close()
-		}
 		_ = w.Store.SetStepState(job.ID, step.Idx, store.StepDone, "already at "+spec.Version, false)
 		return nil
 	}
@@ -178,10 +147,7 @@ func (w *Worker) runPeer(ctx context.Context, job store.Job, spec Spec, step sto
 		return fmt.Errorf("artifact for %s does not match its recorded digest", key)
 	}
 
-	detail, err := upgrade.Push(ctx, link, payload, spec.Version)
-	if owned {
-		link.Close()
-	}
+	detail, err := peer.Upgrade(ctx, payload, spec.Version)
 	if err != nil {
 		return err
 	}
@@ -201,10 +167,7 @@ func (w *Worker) runPeer(ctx context.Context, job store.Job, spec Spec, step sto
 			return ctx.Err()
 		case <-time.After(2 * time.Second):
 		}
-		l, got, lOwned, err := w.open(ctx, p, spec.Via)
-		if lOwned && l != nil {
-			l.Close()
-		}
+		got, err := peer.Info(ctx)
 		if err == nil && got.GetVersion() == spec.Version {
 			_ = w.Store.SetStepState(job.ID, step.Idx, store.StepDone, "upgraded to "+spec.Version, false)
 			return nil

@@ -5,7 +5,6 @@ import (
 	"crypto/ed25519"
 	"crypto/tls"
 	"fmt"
-	"io"
 	"net"
 	"sync"
 	"time"
@@ -149,14 +148,17 @@ type TCPConn struct {
 	conn *tls.Conn
 	peer Peer
 
-	mu    sync.Mutex
-	taken bool
-	done  chan struct{}
-	once  sync.Once
+	// mux carries logical streams over the single TLS connection, so a TCP
+	// link behaves like a QUIC one from the caller's point of view.
+	mux  *muxConn
+	done chan struct{}
+	once sync.Once
 }
 
 func newTCPConn(conn *tls.Conn, peer Peer) *TCPConn {
-	return &TCPConn{conn: conn, peer: peer, done: make(chan struct{})}
+	c := &TCPConn{conn: conn, peer: peer, done: make(chan struct{})}
+	c.mux = newMux(conn)
+	return c
 }
 
 // PeerInfo implements Link.
@@ -171,69 +173,24 @@ func (c *TCPConn) RemoteAddr() net.Addr { return c.conn.RemoteAddr() }
 // Close closes the connection and releases anyone waiting for a stream.
 func (c *TCPConn) Close() error {
 	c.finish()
-	return c.conn.Close()
+	return c.mux.Close()
 }
 
 func (c *TCPConn) finish() { c.once.Do(func() { close(c.done) }) }
 
-func (c *TCPConn) takeStream() (Stream, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.taken {
-		return nil, false
-	}
-	c.taken = true
-	return &tcpStream{conn: c.conn, onClose: c.finish}, true
-}
-
 // OpenStream implements Link.
-func (c *TCPConn) OpenStream(context.Context) (Stream, error) {
-	if s, ok := c.takeStream(); ok {
-		return s, nil
-	}
-	return nil, ErrStreamUsed
+func (c *TCPConn) OpenStream(ctx context.Context) (Stream, error) {
+	return c.mux.OpenStream(ctx)
 }
 
 // AcceptStream implements Link.
-//
-// A TCP link has exactly one stream, so the first call returns it and later
-// calls block until the connection ends. That keeps the same accept loop
-// working for both transports.
 func (c *TCPConn) AcceptStream(ctx context.Context) (Stream, error) {
-	if s, ok := c.takeStream(); ok {
-		return s, nil
-	}
-	select {
-	case <-c.done:
-		return nil, io.EOF
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-}
-
-// tcpStream is the TLS connection viewed as a stream.
-type tcpStream struct {
-	conn    *tls.Conn
-	onClose func()
-}
-
-func (s *tcpStream) Read(p []byte) (int, error)  { return s.conn.Read(p) }
-func (s *tcpStream) Write(p []byte) (int, error) { return s.conn.Write(p) }
-func (s *tcpStream) SetDeadline(t time.Time) error {
-	return s.conn.SetDeadline(t)
-}
-
-func (s *tcpStream) Close() error {
-	if s.onClose != nil {
-		s.onClose()
-	}
-	return s.conn.Close()
+	return c.mux.AcceptStream(ctx)
 }
 
 // ensure the compiler checks the interfaces
 var (
-	_ Link   = (*Conn)(nil)
-	_ Link   = (*TCPConn)(nil)
-	_ Stream = (*tcpStream)(nil)
-	_        = ed25519.PublicKeySize
+	_ Link = (*Conn)(nil)
+	_ Link = (*TCPConn)(nil)
+	_      = ed25519.PublicKeySize
 )

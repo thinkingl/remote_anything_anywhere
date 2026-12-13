@@ -2,7 +2,6 @@ package transport
 
 import (
 	"context"
-	"errors"
 	"io"
 	"net"
 	"testing"
@@ -147,7 +146,7 @@ func TestValidateAckRejectsForgedProof(t *testing.T) {
 	}
 }
 
-func TestTCPLinkCarriesExactlyOneStream(t *testing.T) {
+func TestTCPLinkMultiplexesStreams(t *testing.T) {
 	serverID := newIdentity(t)
 	clientID := newIdentity(t)
 
@@ -221,7 +220,28 @@ func TestTCPLinkCarriesExactlyOneStream(t *testing.T) {
 		t.Fatalf("server read %q", got)
 	}
 
-	if _, err := client.OpenStream(ctx); !errors.Is(err, ErrStreamUsed) {
-		t.Fatalf("second OpenStream: got %v, want ErrStreamUsed", err)
+	// The link multiplexes: a second stream carries its own data, independent
+	// of the first.
+	echo2 := make(chan string, 1)
+	go func() {
+		stream, err := serverLink.AcceptStream(ctx)
+		if err != nil {
+			echo2 <- ""
+			return
+		}
+		buf := make([]byte, 4)
+		_, _ = io.ReadFull(stream, buf)
+		echo2 <- string(buf)
+	}()
+
+	second, err := client.OpenStream(ctx)
+	if err != nil {
+		t.Fatalf("second OpenStream: %v", err)
+	}
+	if _, err := second.Write([]byte("pong")); err != nil {
+		t.Fatalf("write on second stream: %v", err)
+	}
+	if got := <-echo2; got != "pong" {
+		t.Fatalf("second stream read %q", got)
 	}
 }

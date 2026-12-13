@@ -151,7 +151,16 @@ message StreamOpen {
     InfoRequest info = 6;
     InfoPush push = 7;
     ManageRequest manage = 8;
+    ControlOpen control = 9;
   }
+}
+
+// ControlOpen marks a stream as the node's persistent channel to the peer.
+//
+// The peer then knows which connection is the durable one, instead of having
+// to guess from arrival order: short requests come and go, this one stays.
+message ControlOpen {
+  string node_id = 1;
 }
 
 // ManageRequest asks a node to change itself. Upgrading is one operation here

@@ -511,6 +511,27 @@ func pushInfoLoop(ctx context.Context, n *node.Node, registry *resource.Registry
 	}
 }
 
+// markControlStream opens the stream that labels this connection as the node's
+// persistent channel, and keeps it open for the connection's lifetime.
+func markControlStream(ctx context.Context, n *node.Node, link transport.Link, stderr io.Writer) {
+	stream, err := link.OpenStream(ctx)
+	if err != nil {
+		fmt.Fprintf(stderr, "raa: control stream: %v\n", err)
+		return
+	}
+	if err := wire.WriteFrame(stream, &raav1.StreamOpen{
+		Kind: &raav1.StreamOpen_Control{Control: &raav1.ControlOpen{NodeId: n.ID.ID.Raw()}},
+	}); err != nil {
+		stream.Close()
+		return
+	}
+	go func() {
+		// Hold it: the marking must last exactly as long as the channel.
+		<-ctx.Done()
+		stream.Close()
+	}()
+}
+
 // keepLinkToRelay holds one connection to the relay and serves the streams it
 // opens. The connection direction is ours; the traffic is not.
 func keepLinkToRelay(ctx context.Context, n *node.Node, ag *agent.Agent, addr string, stderr io.Writer) {
@@ -524,6 +545,9 @@ func keepLinkToRelay(ctx context.Context, n *node.Node, ag *agent.Agent, addr st
 			}
 			continue
 		}
+		// Declare this connection as the node's persistent channel before
+		// serving it: the relay then knows which link to prefer.
+		markControlStream(ctx, n, link, stderr)
 		ag.HandleLink(ctx, link)
 		link.Close()
 		select {
