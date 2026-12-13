@@ -242,7 +242,7 @@ function Overview({
 // Topology draws the shape of the cluster: nodes around this one, edges for
 // every link a node reported. An edge is evidence, not a guess: a node said it
 // holds that connection.
-function Topology({ nodes }: { nodes: ClusterNode[] }) {
+export function Topology({ nodes }: { nodes: ClusterNode[] }) {
   const t = useT();
   if (nodes.length === 0) {
     return <div className="muted" style={{ fontSize: "0.9em" }}>{t("No cluster view yet.")}</div>;
@@ -303,7 +303,7 @@ function Topology({ nodes }: { nodes: ClusterNode[] }) {
   );
 }
 
-function ClusterTable({ nodes }: { nodes: ClusterNode[] }) {
+export function ClusterTable({ nodes }: { nodes: ClusterNode[] }) {
   const t = useT();
   if (nodes.length === 0) return null;
   return (
@@ -328,7 +328,7 @@ function ClusterTable({ nodes }: { nodes: ClusterNode[] }) {
               </td>
               <td className="mono muted">{n.version || "?"}</td>
               <td><span className="tag">{n.reachable ? (n.current ? t("current") : "ok") : t("unreachable")}</span></td>
-              <td className="muted">{n.resources.length} · {n.resources.map((r) => r.id).join(", ") || "—"}</td>
+              <td className="muted">{(n.resources ?? []).length} · {(n.resources ?? []).map((r) => r.id).join(", ") || "—"}</td>
             </tr>
           ))}
         </tbody>
@@ -509,7 +509,7 @@ function Resources({ nodes, resources }: { nodes: ClusterNode[]; resources: Reso
           </h3>
           {!n.reachable ? (
             <div className="muted" style={{ fontSize: "0.9em" }}>{n.error || t("no route to this node")}</div>
-          ) : n.resources.length === 0 ? (
+          ) : (n.resources ?? []).length === 0 ? (
             <div className="muted" style={{ fontSize: "0.9em" }}>{t("shares nothing")}</div>
           ) : (
             <table>
@@ -523,7 +523,7 @@ function Resources({ nodes, resources }: { nodes: ClusterNode[]; resources: Reso
                 </tr>
               </thead>
               <tbody>
-                {n.resources.map((r) => (
+                {(n.resources ?? []).map((r) => (
                   <tr key={r.id}>
                     <td className="mono">{r.id}</td>
                     <td className="mono muted">{r.kind}</td>
@@ -645,7 +645,7 @@ function GrantsTab({
   );
 }
 
-function JobsView({
+export function JobsView({
   jobs,
   busy,
   onStart,
@@ -699,7 +699,7 @@ function JobsView({
                 </tr>
               </thead>
               <tbody>
-                {j.steps.map((s) => (
+                {(j.steps ?? []).map((s) => (
                   <tr key={s.idx}>
                     <td className="muted">{s.idx}</td>
                     <td className="mono">{groupID(s.node_id)}</td>

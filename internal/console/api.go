@@ -326,7 +326,7 @@ func Handler(cfg Config) http.Handler {
 			if err != nil {
 				continue
 			}
-			v := jobView{ID: j.ID, Kind: j.Kind, State: j.State, Error: j.Error, CreatedAt: j.CreatedAt, UpdatedAt: j.UpdatedAt}
+			v := jobView{ID: j.ID, Kind: j.Kind, State: j.State, Error: j.Error, CreatedAt: j.CreatedAt, UpdatedAt: j.UpdatedAt, Steps: []jobStepView{}}
 			for _, s := range steps {
 				v.Steps = append(v.Steps, jobStepView{Idx: s.Idx, NodeID: s.NodeID, Kind: s.Kind, State: s.State, Detail: s.Detail, Attempts: s.Attempts, Updated: s.UpdatedAt})
 			}
@@ -398,7 +398,11 @@ func Handler(cfg Config) http.Handler {
 		nodes := cfg.Cluster.Snapshot(r.Context())
 		out := make([]nodeView, 0, len(nodes))
 		for _, n := range nodes {
-			v := nodeView{NodeID: n.NodeID.Raw(), Name: n.Name, Alias: n.Alias, Current: n.Current, Reachable: n.Reachable, Error: n.Error, Version: n.Version, OS: n.OS, Arch: n.Arch}
+			v := nodeView{
+				NodeID: n.NodeID.Raw(), Name: n.Name, Alias: n.Alias, Current: n.Current,
+				Reachable: n.Reachable, Error: n.Error, Version: n.Version, OS: n.OS, Arch: n.Arch,
+				Resources: []resourceView{}, Links: []linkView{},
+			}
 			if n.Current && cfg.SelfLinks != nil {
 				for peer, mode := range cfg.SelfLinks() {
 					v.Links = append(v.Links, linkView{PeerID: peer, Mode: mode})
