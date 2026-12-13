@@ -35,6 +35,7 @@ import (
 	"github.com/thinkingl/remote_anything_anywhere/internal/resource"
 	"github.com/thinkingl/remote_anything_anywhere/internal/store"
 	"github.com/thinkingl/remote_anything_anywhere/internal/transport"
+	"github.com/thinkingl/remote_anything_anywhere/internal/upgradehelper"
 	"github.com/thinkingl/remote_anything_anywhere/internal/wire"
 )
 
@@ -126,6 +127,20 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 
 	switch cmd {
+	case "__upgrade-helper":
+		// Hidden on purpose: this is the exit-and-restart path for an
+		// unsupervised node, not something an operator runs by hand.
+		fs := flag.NewFlagSet("__upgrade-helper", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		plan := fs.String("plan", "", "path to the restart plan")
+		if err := fs.Parse(cmdArgs); err != nil {
+			return 2
+		}
+		if err := upgradehelper.Run(*plan); err != nil {
+			fmt.Fprintf(stderr, "raa: upgrade helper: %v\n", err)
+			return 1
+		}
+		return 0
 	case "init":
 		return cmdInit(layout, stdout, stderr)
 	case "info":
