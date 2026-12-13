@@ -151,7 +151,7 @@ export default function App() {
       </nav>
 
       {tab === "overview" && (
-        <Overview self={self} peers={peers} resources={resources} grants={grants} nodes={nodes} />
+        <Overview self={self} peers={peers} resources={resources} grants={grants} nodes={nodes} nodeName={nodeName} clusterName={clusterName} />
       )}
       {tab === "peers" && <Peers peers={peers} />}
       {tab === "resources" && (
@@ -198,12 +198,16 @@ function Overview({
   resources,
   grants,
   nodes,
+  nodeName,
+  clusterName,
 }: {
   self: SelfInfo | null;
   peers: Peer[];
   resources: Resource[];
   grants: Grant[];
   nodes: ClusterNode[];
+  nodeName: string;
+  clusterName: string;
 }) {
   const clusterMembers = useMemo(
     () => peers.filter((p) => p.relation === "cluster").length,
@@ -215,9 +219,15 @@ function Overview({
     <>
       <dl className="meta">
         <dt className="muted">{t("Node")}</dt>
-        <dd className="mono">{groupID(self.node_id)}</dd>
+        <dd>
+          {nodeName || <span className="mono">{groupID(self.node_id)}</span>}
+          {nodeName && <span className="mono muted" style={{ marginLeft: "0.5rem", fontSize: "0.85em" }}>{groupID(self.node_id)}</span>}
+        </dd>
         <dt className="muted">{t("Cluster")}</dt>
-        <dd className="mono">{self.cluster_id}</dd>
+        <dd>
+          {clusterName || <span className="mono">{self.cluster_id}</span>}
+          {clusterName && <span className="mono muted" style={{ marginLeft: "0.5rem", fontSize: "0.85em" }}>{self.cluster_id}</span>}
+        </dd>
         <dt className="muted">{t("Public key")}</dt>
         <dd className="mono">{self.public_key}</dd>
         <dt className="muted">{t("Peers count")}</dt>

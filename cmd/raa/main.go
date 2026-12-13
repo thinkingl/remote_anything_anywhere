@@ -422,6 +422,12 @@ func cmdServe(layout paths.Layout, cfg *config.Config, args []string, stdout, st
 	fmt.Fprintf(stdout, "console:  http://%s\n", consoleSrv.Addr())
 
 	go pushInfoLoop(ctx, n, registry, agg)
+
+	// Refresh the cluster view in the background. Names and membership travel
+	// with the info exchange, and the exchange only runs when something asks
+	// for a view -- so without this a node learns a rename only when somebody
+	// opens its console.
+	go refreshLoop(ctx, agg)
 	if *relayAddr != "" {
 		// Keep one connection to the relay and keep serving it. The relay can
 		// open streams on it, which is how it reaches a node behind NAT.
@@ -532,6 +538,21 @@ func markControlStream(ctx context.Context, n *node.Node, link transport.Link, s
 		<-ctx.Done()
 		stream.Close()
 	}()
+}
+
+// refreshLoop keeps the cluster view warm so names and membership propagate
+// without waiting for a visitor.
+func refreshLoop(ctx context.Context, agg *clusterinfo.Aggregator) {
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			agg.Snapshot(ctx)
+		}
+	}
 }
 
 // keepLinkToRelay holds one connection to the relay and serves the streams it
