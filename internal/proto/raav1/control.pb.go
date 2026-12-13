@@ -1299,6 +1299,9 @@ type InfoPush struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	NodeId        string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
 	Resources     []*InfoResource        `protobuf:"bytes,2,rep,name=resources,proto3" json:"resources,omitempty"`
+	Version       string                 `protobuf:"bytes,6,opt,name=version,proto3" json:"version,omitempty"`
+	Goos          string                 `protobuf:"bytes,7,opt,name=goos,proto3" json:"goos,omitempty"`
+	Goarch        string                 `protobuf:"bytes,8,opt,name=goarch,proto3" json:"goarch,omitempty"`
 	NodeName      string                 `protobuf:"bytes,3,opt,name=node_name,json=nodeName,proto3" json:"node_name,omitempty"`
 	ClusterName   string                 `protobuf:"bytes,4,opt,name=cluster_name,json=clusterName,proto3" json:"cluster_name,omitempty"`
 	ClusterNameAt int64                  `protobuf:"varint,5,opt,name=cluster_name_at,json=clusterNameAt,proto3" json:"cluster_name_at,omitempty"`
@@ -1348,6 +1351,27 @@ func (x *InfoPush) GetResources() []*InfoResource {
 		return x.Resources
 	}
 	return nil
+}
+
+func (x *InfoPush) GetVersion() string {
+	if x != nil {
+		return x.Version
+	}
+	return ""
+}
+
+func (x *InfoPush) GetGoos() string {
+	if x != nil {
+		return x.Goos
+	}
+	return ""
+}
+
+func (x *InfoPush) GetGoarch() string {
+	if x != nil {
+		return x.Goarch
+	}
+	return ""
 }
 
 func (x *InfoPush) GetNodeName() string {
@@ -1941,10 +1965,13 @@ const file_raa_v1_control_proto_rawDesc = "" +
 	"\vManageReply\x12\x0e\n" +
 	"\x02ok\x18\x01 \x01(\bR\x02ok\x12\x14\n" +
 	"\x05error\x18\x02 \x01(\tR\x05error\x12\x16\n" +
-	"\x06detail\x18\x03 \x01(\tR\x06detail\"\xbf\x01\n" +
+	"\x06detail\x18\x03 \x01(\tR\x06detail\"\x85\x02\n" +
 	"\bInfoPush\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x122\n" +
-	"\tresources\x18\x02 \x03(\v2\x14.raa.v1.InfoResourceR\tresources\x12\x1b\n" +
+	"\tresources\x18\x02 \x03(\v2\x14.raa.v1.InfoResourceR\tresources\x12\x18\n" +
+	"\aversion\x18\x06 \x01(\tR\aversion\x12\x12\n" +
+	"\x04goos\x18\a \x01(\tR\x04goos\x12\x16\n" +
+	"\x06goarch\x18\b \x01(\tR\x06goarch\x12\x1b\n" +
 	"\tnode_name\x18\x03 \x01(\tR\bnodeName\x12!\n" +
 	"\fcluster_name\x18\x04 \x01(\tR\vclusterName\x12&\n" +
 	"\x0fcluster_name_at\x18\x05 \x01(\x03R\rclusterNameAt\"\r\n" +

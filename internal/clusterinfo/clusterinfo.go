@@ -7,6 +7,7 @@ package clusterinfo
 import (
 	"context"
 	"errors"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -53,6 +54,8 @@ type Aggregator struct {
 
 	// TTL bounds how stale a cached answer may be.
 	TTL time.Duration
+	// Version is this node's version, shown in its own entry.
+	Version string
 
 	mu     sync.Mutex
 	cache  map[string]cached
@@ -60,9 +63,17 @@ type Aggregator struct {
 	relay  string
 }
 
+// Pushed is what a node reported about itself.
+type Pushed struct {
+	Name    string
+	Version string
+	OS      string
+	Arch    string
+}
+
 type pushEntry struct {
 	resources []resource.Manifest
-	name      string
+	meta      Pushed
 	at        time.Time
 }
 
@@ -88,6 +99,9 @@ func (a *Aggregator) Snapshot(ctx context.Context) []NodeInfo {
 	out := []NodeInfo{{
 		NodeID:    a.ID.ID,
 		Name:      names.Load(a.Store).Node,
+		Version:   a.Version,
+		OS:        runtime.GOOS,
+		Arch:      runtime.GOARCH,
 		Current:   true,
 		Reachable: true,
 		Resources: a.Registry.Manifests(),
@@ -145,7 +159,10 @@ func (a *Aggregator) lookup(ctx context.Context, p store.Peer, now time.Time) No
 	if pushed && now.Sub(push.at) < pushTTL {
 		info.Reachable = true
 		info.Resources = push.resources
-		info.Name = push.name
+		info.Name = push.meta.Name
+		info.Version = push.meta.Version
+		info.OS = push.meta.OS
+		info.Arch = push.meta.Arch
 		a.mu.Lock()
 		a.cache[p.NodeID.Raw()] = cached{info: info, at: now}
 		a.mu.Unlock()
@@ -168,9 +185,9 @@ func (a *Aggregator) lookup(ctx context.Context, p store.Peer, now time.Time) No
 }
 
 // Push records a manifest a peer reported about itself.
-func (a *Aggregator) Push(nodeID identity.NodeID, resources []resource.Manifest, name string) {
+func (a *Aggregator) Push(nodeID identity.NodeID, resources []resource.Manifest, meta Pushed) {
 	a.mu.Lock()
-	a.pushes[nodeID.Raw()] = pushEntry{resources: resources, name: name, at: time.Now()}
+	a.pushes[nodeID.Raw()] = pushEntry{resources: resources, meta: meta, at: time.Now()}
 	a.mu.Unlock()
 	// The pushed data is fresher than any cached failure.
 	a.mu.Lock()

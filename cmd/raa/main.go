@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -353,6 +354,7 @@ func cmdServe(layout paths.Layout, cfg *config.Config, args []string, stdout, st
 
 	pairMgr := pairing.NewManager(n.ID, n.Store, n.ClusterID)
 	agg := clusterinfo.New(n.ID, n.Store, registry, *relayAddr)
+	agg.Version = version
 	ag := &agent.Agent{
 		Node: n, Registry: registry, Pairing: pairMgr, Collector: agg,
 		Version: version, DataDir: layout.DataRoot, Unit: *unit,
@@ -464,6 +466,7 @@ func pushInfoLoop(ctx context.Context, n *node.Node, registry *resource.Registry
 		push := &raav1.InfoPush{
 			NodeId: n.ID.ID.Raw(), NodeName: nm.Node,
 			ClusterName: nm.Cluster, ClusterNameAt: nm.ClusterAt,
+			Version: version, Goos: runtime.GOOS, Goarch: runtime.GOARCH,
 		}
 		for _, m := range registry.Manifests() {
 			push.Resources = append(push.Resources, &raav1.InfoResource{
@@ -1301,20 +1304,41 @@ func cmdDial(layout paths.Layout, args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+// stringList collects a repeatable flag.
+type stringList []string
+
+func (s *stringList) String() string { return strings.Join(*s, ",") }
+
+func (s *stringList) Set(v string) error {
+	*s = append(*s, v)
+	return nil
+}
+
 func cmdUpgrade(layout paths.Layout, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("upgrade", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	peer := fs.String("peer", "", "target node id (must be a cluster member)")
 	via := fs.String("via", "", "relay address; empty means direct")
 	addr := fs.String("addr", "", "direct peer address")
-	file := fs.String("file", "", "binary to install")
+	file := fs.String("file", "", "binary to install (single node)")
 	version := fs.String("version", "", "version label for the audit trail")
-	timeout := fs.Duration("timeout", 3*time.Minute, "overall timeout")
+	all := fs.Bool("cluster", false, "upgrade every reachable cluster member, one at a time")
+	var artifacts stringList
+	fs.Var(&artifacts, "artifact", "goos/goarch=path, repeatable (with --cluster)")
+	perNode := fs.Duration("wait", 2*time.Minute, "how long to wait for a node to come back")
+	timeout := fs.Duration("timeout", 15*time.Minute, "overall timeout")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
+	if *all {
+		if *version == "" || len(artifacts) == 0 {
+			fmt.Fprintln(stderr, "raa: --cluster requires --version and at least one --artifact goos/goarch=path")
+			return 2
+		}
+		return upgradeCluster(layout, *version, artifacts, *via, *perNode, *timeout, stdout, stderr)
+	}
 	if *peer == "" || *file == "" {
-		fmt.Fprintln(stderr, "raa: upgrade requires --peer and --file")
+		fmt.Fprintln(stderr, "raa: upgrade requires --peer and --file, or --cluster")
 		return 2
 	}
 	target, err := identity.ParseNodeID(*peer)

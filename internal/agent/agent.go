@@ -286,7 +286,10 @@ func (a *Agent) handleInfoPush(link transport.Link, stream transport.Stream, pus
 	if _, err := names.AdoptCluster(a.Node.Store, push.GetClusterName(), push.GetClusterNameAt()); err != nil {
 		return
 	}
-	a.Collector.Push(peer, out, push.GetNodeName())
+	a.Collector.Push(peer, out, clusterinfo.Pushed{
+		Name: push.GetNodeName(), Version: push.GetVersion(),
+		OS: push.GetGoos(), Arch: push.GetGoarch(),
+	})
 	// Acknowledge, so the sender can be sure the write landed before it
 	// closes the connection.
 	_ = wire.WriteFrame(stream, &raav1.InfoReply{NodeId: a.Node.ID.ID.Raw()})
