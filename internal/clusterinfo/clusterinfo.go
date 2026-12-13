@@ -49,7 +49,9 @@ type NodeInfo struct {
 	Arch      string
 	// Links are the connections this node reports to other nodes, used to
 	// draw the topology. They are that node's own view, not our guess.
-	Links     []Link
+	Links []Link
+	// Addrs are where the node says it listens.
+	Addrs     []string
 	Resources []resource.Manifest
 }
 
@@ -65,6 +67,8 @@ type Aggregator struct {
 	TTL time.Duration
 	// Version is this node's version, shown in its own entry.
 	Version string
+	// Addrs are this node's own listen addresses.
+	Addrs []string
 
 	mu     sync.Mutex
 	cache  map[string]cached
@@ -78,6 +82,7 @@ type Pushed struct {
 	Version string
 	OS      string
 	Arch    string
+	Addrs   []string
 }
 
 type pushEntry struct {
@@ -108,6 +113,7 @@ func (a *Aggregator) Snapshot(ctx context.Context) []NodeInfo {
 	out := []NodeInfo{{
 		NodeID:    a.ID.ID,
 		Name:      names.Load(a.Store).Node,
+		Addrs:     a.Addrs,
 		Version:   a.Version,
 		OS:        runtime.GOOS,
 		Arch:      runtime.GOARCH,
@@ -172,6 +178,7 @@ func (a *Aggregator) lookup(ctx context.Context, p store.Peer, now time.Time) No
 		info.Version = push.meta.Version
 		info.OS = push.meta.OS
 		info.Arch = push.meta.Arch
+		info.Addrs = push.meta.Addrs
 		a.mu.Lock()
 		a.cache[p.NodeID.Raw()] = cached{info: info, at: now}
 		a.mu.Unlock()
@@ -282,6 +289,7 @@ func (a *Aggregator) fetchInto(ctx context.Context, p store.Peer, info NodeInfo)
 	}
 	info.Name = reply.GetNodeName()
 	info.Version = reply.GetVersion()
+	info.Addrs = reply.GetAddrs()
 	info.OS = reply.GetGoos()
 	info.Arch = reply.GetGoarch()
 	info.Resources = out

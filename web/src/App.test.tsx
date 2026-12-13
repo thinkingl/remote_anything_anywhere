@@ -75,6 +75,36 @@ describe("cluster views tolerate sparse data", () => {
   });
 });
 
+describe("node list", () => {
+  it("shows the name first and the id beneath it", () => {
+    const nodes = [
+      { node_id: "ABCDEFGHIJKLMNOP", name: "ct202", current: true, reachable: true, resources: [], addrs: ["192.168.84.202:3000"] },
+    ] as unknown as ClusterNode[];
+
+    render(<ClusterTable nodes={nodes} />);
+    expect(screen.getByText("ct202")).toBeTruthy();
+    expect(screen.getByText("ABCD-EFGH-IJKL-MNOP")).toBeTruthy();
+  });
+
+  it("shows the reported address", () => {
+    const nodes = [
+      { node_id: "ABCDEFGHIJKLMNOP", current: true, reachable: true, resources: [], addrs: ["192.168.84.202:3000"] },
+    ] as unknown as ClusterNode[];
+
+    render(<ClusterTable nodes={nodes} />);
+    expect(screen.getByText("192.168.84.202:3000")).toBeTruthy();
+  });
+
+  it("shows a dash when a node reports no address", () => {
+    const nodes = [
+      { node_id: "ABCDEFGHIJKLMNOP", current: true, reachable: true, resources: [], addrs: null },
+    ] as unknown as ClusterNode[];
+
+    render(<ClusterTable nodes={nodes} />);
+    expect(screen.getAllByText("—").length).toBeGreaterThan(0);
+  });
+});
+
 describe("jobs view", () => {
   it("renders a job whose steps are null", () => {
     const jobs = [

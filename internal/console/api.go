@@ -392,6 +392,7 @@ func Handler(cfg Config) http.Handler {
 			OS        string         `json:"os,omitempty"`
 			Arch      string         `json:"arch,omitempty"`
 			Links     []linkView     `json:"links"`
+			Addrs     []string       `json:"addrs"`
 			Error     string         `json:"error,omitempty"`
 			Resources []resourceView `json:"resources"`
 		}
@@ -401,7 +402,7 @@ func Handler(cfg Config) http.Handler {
 			v := nodeView{
 				NodeID: n.NodeID.Raw(), Name: n.Name, Alias: n.Alias, Current: n.Current,
 				Reachable: n.Reachable, Error: n.Error, Version: n.Version, OS: n.OS, Arch: n.Arch,
-				Resources: []resourceView{}, Links: []linkView{},
+				Resources: []resourceView{}, Links: []linkView{}, Addrs: n.Addrs,
 			}
 			if n.Current && cfg.SelfLinks != nil {
 				for peer, mode := range cfg.SelfLinks() {

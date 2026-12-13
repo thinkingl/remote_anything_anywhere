@@ -359,9 +359,10 @@ func cmdServe(layout paths.Layout, cfg *config.Config, args []string, stdout, st
 	pairMgr := pairing.NewManager(n.ID, n.Store, n.ClusterID)
 	agg := clusterinfo.New(n.ID, n.Store, registry, *relayAddr)
 	agg.Version = version
+	agg.Addrs = advertise
 	ag := &agent.Agent{
 		Node: n, Registry: registry, Pairing: pairMgr, Collector: agg,
-		Version: version, DataDir: layout.DataRoot, Unit: *unit,
+		Version: version, DataDir: layout.DataRoot, Unit: *unit, Addrs: advertise,
 	}
 
 	quicSrv, err := transport.Listen(*listen, n.ID)
@@ -491,7 +492,7 @@ func pushInfoLoop(ctx context.Context, n *node.Node, registry *resource.Registry
 		push := &raav1.InfoPush{
 			NodeId: n.ID.ID.Raw(), NodeName: nm.Node,
 			ClusterName: nm.Cluster, ClusterNameAt: nm.ClusterAt,
-			Version: version, Goos: runtime.GOOS, Goarch: runtime.GOARCH,
+			Version: version, Goos: runtime.GOOS, Goarch: runtime.GOARCH, Addrs: agg.Addrs,
 		}
 		for _, m := range registry.Manifests() {
 			push.Resources = append(push.Resources, &raav1.InfoResource{

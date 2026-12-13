@@ -53,6 +53,9 @@ type Agent struct {
 	Version string
 	DataDir string
 	Unit    string
+	// Addrs are where this node listens, reported so a view can show an
+	// address instead of only an identity.
+	Addrs []string
 
 	// Collector receives manifests that peers push to this node. It is how a
 	// node the relay cannot dial still appears in the cluster view.
@@ -457,7 +460,7 @@ func (a *Agent) handleInfoPush(link transport.Link, stream transport.Stream, pus
 	}
 	a.Collector.Push(peer, out, clusterinfo.Pushed{
 		Name: push.GetNodeName(), Version: push.GetVersion(),
-		OS: push.GetGoos(), Arch: push.GetGoarch(),
+		OS: push.GetGoos(), Arch: push.GetGoarch(), Addrs: push.GetAddrs(),
 	})
 	// Acknowledge, so the sender can be sure the write landed before it
 	// closes the connection.
@@ -473,6 +476,7 @@ func (a *Agent) handleInfo(stream transport.Stream) {
 	links := a.linkReports()
 	reply := &raav1.InfoReply{
 		Links:         links,
+		Addrs:         a.Addrs,
 		NodeId:        a.Node.ID.ID.Raw(),
 		Version:       a.Version,
 		Goos:          runtime.GOOS,

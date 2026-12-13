@@ -323,6 +323,7 @@ export function ClusterTable({ nodes }: { nodes: ClusterNode[] }) {
         <thead>
           <tr>
             <th>{t("Node")}</th>
+            <th>{t("Address")}</th>
             <th>{t("Version")}</th>
             <th>{t("State")}</th>
             <th>{t("Resources")}</th>
@@ -332,10 +333,15 @@ export function ClusterTable({ nodes }: { nodes: ClusterNode[] }) {
           {nodes.map((n) => (
             <tr key={n.node_id}>
               <td>
-                <span className="mono">{groupID(n.node_id)}</span>
-                {n.current && <span className="tag" style={{ marginLeft: "0.4rem" }}>{t("current")}</span>}
-                {n.name && <span className="muted" style={{ marginLeft: "0.4rem" }}>{n.name}</span>}
+                <div>
+                  {n.name || <span className="mono">{groupID(n.node_id)}</span>}
+                  {n.current && <span className="tag" style={{ marginLeft: "0.4rem" }}>{t("current")}</span>}
+                </div>
+                {n.name && (
+                  <div className="mono muted" style={{ fontSize: "0.85em" }}>{groupID(n.node_id)}</div>
+                )}
               </td>
+              <td className="mono muted">{(n.addrs ?? []).join(", ") || "—"}</td>
               <td className="mono muted">{n.version || "?"}</td>
               <td><span className="tag">{n.reachable ? (n.current ? t("current") : "ok") : t("unreachable")}</span></td>
               <td className="muted">{(n.resources ?? []).length} · {(n.resources ?? []).map((r) => r.id).join(", ") || "—"}</td>

@@ -194,6 +194,7 @@ message InfoPush {
   string version = 6;
   string goos = 7;
   string goarch = 8;
+  repeated string addrs = 9;
   string node_name = 3;
   string cluster_name = 4;
   int64 cluster_name_at = 5;
@@ -221,6 +222,7 @@ message InfoReply {
   string node_id = 1;
   repeated InfoResource resources = 2;
   repeated LinkInfo links = 9;
+  repeated string addrs = 10;
   string version = 6;
   string goos = 7;
   string goarch = 8;

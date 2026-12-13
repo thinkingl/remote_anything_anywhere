@@ -1366,6 +1366,7 @@ type InfoPush struct {
 	Version       string                 `protobuf:"bytes,6,opt,name=version,proto3" json:"version,omitempty"`
 	Goos          string                 `protobuf:"bytes,7,opt,name=goos,proto3" json:"goos,omitempty"`
 	Goarch        string                 `protobuf:"bytes,8,opt,name=goarch,proto3" json:"goarch,omitempty"`
+	Addrs         []string               `protobuf:"bytes,9,rep,name=addrs,proto3" json:"addrs,omitempty"`
 	NodeName      string                 `protobuf:"bytes,3,opt,name=node_name,json=nodeName,proto3" json:"node_name,omitempty"`
 	ClusterName   string                 `protobuf:"bytes,4,opt,name=cluster_name,json=clusterName,proto3" json:"cluster_name,omitempty"`
 	ClusterNameAt int64                  `protobuf:"varint,5,opt,name=cluster_name_at,json=clusterNameAt,proto3" json:"cluster_name_at,omitempty"`
@@ -1436,6 +1437,13 @@ func (x *InfoPush) GetGoarch() string {
 		return x.Goarch
 	}
 	return ""
+}
+
+func (x *InfoPush) GetAddrs() []string {
+	if x != nil {
+		return x.Addrs
+	}
+	return nil
 }
 
 func (x *InfoPush) GetNodeName() string {
@@ -1638,6 +1646,7 @@ type InfoReply struct {
 	NodeId        string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
 	Resources     []*InfoResource        `protobuf:"bytes,2,rep,name=resources,proto3" json:"resources,omitempty"`
 	Links         []*LinkInfo            `protobuf:"bytes,9,rep,name=links,proto3" json:"links,omitempty"`
+	Addrs         []string               `protobuf:"bytes,10,rep,name=addrs,proto3" json:"addrs,omitempty"`
 	Version       string                 `protobuf:"bytes,6,opt,name=version,proto3" json:"version,omitempty"`
 	Goos          string                 `protobuf:"bytes,7,opt,name=goos,proto3" json:"goos,omitempty"`
 	Goarch        string                 `protobuf:"bytes,8,opt,name=goarch,proto3" json:"goarch,omitempty"`
@@ -1695,6 +1704,13 @@ func (x *InfoReply) GetResources() []*InfoResource {
 func (x *InfoReply) GetLinks() []*LinkInfo {
 	if x != nil {
 		return x.Links
+	}
+	return nil
+}
+
+func (x *InfoReply) GetAddrs() []string {
+	if x != nil {
+		return x.Addrs
 	}
 	return nil
 }
@@ -2092,13 +2108,14 @@ const file_raa_v1_control_proto_rawDesc = "" +
 	"\vManageReply\x12\x0e\n" +
 	"\x02ok\x18\x01 \x01(\bR\x02ok\x12\x14\n" +
 	"\x05error\x18\x02 \x01(\tR\x05error\x12\x16\n" +
-	"\x06detail\x18\x03 \x01(\tR\x06detail\"\x85\x02\n" +
+	"\x06detail\x18\x03 \x01(\tR\x06detail\"\x9b\x02\n" +
 	"\bInfoPush\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x122\n" +
 	"\tresources\x18\x02 \x03(\v2\x14.raa.v1.InfoResourceR\tresources\x12\x18\n" +
 	"\aversion\x18\x06 \x01(\tR\aversion\x12\x12\n" +
 	"\x04goos\x18\a \x01(\tR\x04goos\x12\x16\n" +
-	"\x06goarch\x18\b \x01(\tR\x06goarch\x12\x1b\n" +
+	"\x06goarch\x18\b \x01(\tR\x06goarch\x12\x14\n" +
+	"\x05addrs\x18\t \x03(\tR\x05addrs\x12\x1b\n" +
 	"\tnode_name\x18\x03 \x01(\tR\bnodeName\x12!\n" +
 	"\fcluster_name\x18\x04 \x01(\tR\vclusterName\x12&\n" +
 	"\x0fcluster_name_at\x18\x05 \x01(\x03R\rclusterNameAt\"\r\n" +
@@ -2119,11 +2136,13 @@ const file_raa_v1_control_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"7\n" +
 	"\bLinkInfo\x12\x17\n" +
 	"\apeer_id\x18\x01 \x01(\tR\x06peerId\x12\x12\n" +
-	"\x04mode\x18\x02 \x01(\tR\x04mode\"\xae\x02\n" +
+	"\x04mode\x18\x02 \x01(\tR\x04mode\"\xc4\x02\n" +
 	"\tInfoReply\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x122\n" +
 	"\tresources\x18\x02 \x03(\v2\x14.raa.v1.InfoResourceR\tresources\x12&\n" +
-	"\x05links\x18\t \x03(\v2\x10.raa.v1.LinkInfoR\x05links\x12\x18\n" +
+	"\x05links\x18\t \x03(\v2\x10.raa.v1.LinkInfoR\x05links\x12\x14\n" +
+	"\x05addrs\x18\n" +
+	" \x03(\tR\x05addrs\x12\x18\n" +
 	"\aversion\x18\x06 \x01(\tR\aversion\x12\x12\n" +
 	"\x04goos\x18\a \x01(\tR\x04goos\x12\x16\n" +
 	"\x06goarch\x18\b \x01(\tR\x06goarch\x12\x1b\n" +

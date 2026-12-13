@@ -37,6 +37,7 @@ const zh: Record<string, string> = {
   Topology: "拓扑",
   Nodes: "节点",
   Version: "版本",
+  Address: "地址",
   "No cluster view yet.": "还没有集群视图。",
 
   // overview
