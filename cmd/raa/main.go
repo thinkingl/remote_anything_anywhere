@@ -420,10 +420,18 @@ func cmdServe(layout paths.Layout, cfg *config.Config, args []string, stdout, st
 	fmt.Fprintf(stdout, "console:  http://%s\n", consoleSrv.Addr())
 
 	go pushInfoLoop(ctx, n, registry, agg)
+	if *relayAddr != "" {
+		// Keep one connection to the relay and keep serving it. The relay can
+		// open streams on it, which is how it reaches a node behind NAT.
+		go keepLinkToRelay(ctx, n, ag, *relayAddr, stderr)
+	}
 
 	// Durable jobs: the plan lives in the database, so a restart in the middle
 	// of one (including a self-upgrade) resumes instead of losing the work.
-	worker := &jobs.Worker{ID: n.ID, Store: n.Store, Version: version, DataDir: layout.DataRoot, Unit: *unit}
+	worker := &jobs.Worker{
+		ID: n.ID, Store: n.Store, Version: version, DataDir: layout.DataRoot, Unit: *unit,
+		Links: ag.OpenTo,
+	}
 	go worker.Run(ctx)
 
 	if *relayAddr != "" {
@@ -500,6 +508,29 @@ func pushInfoLoop(ctx context.Context, n *node.Node, registry *resource.Registry
 		}
 		link.Close()
 		cancel()
+	}
+}
+
+// keepLinkToRelay holds one connection to the relay and serves the streams it
+// opens. The connection direction is ours; the traffic is not.
+func keepLinkToRelay(ctx context.Context, n *node.Node, ag *agent.Agent, addr string, stderr io.Writer) {
+	for ctx.Err() == nil {
+		link, err := transport.Dial(ctx, addr, n.ID)
+		if err != nil {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(3 * time.Second):
+			}
+			continue
+		}
+		ag.HandleLink(ctx, link)
+		link.Close()
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Second):
+		}
 	}
 }
 

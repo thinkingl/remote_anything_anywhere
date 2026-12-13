@@ -57,8 +57,16 @@ type Agent struct {
 	// node the relay cannot dial still appears in the cluster view.
 	Collector *clusterinfo.Aggregator
 
+	linksMu   sync.Mutex
 	relayHub  *relay.Hub
 	relayOnce sync.Once
+
+	// links holds live connections to peers, keyed by node id.
+	//
+	// QUIC connections are symmetric: a node that dialled the relay can still
+	// serve streams the relay opens. Keeping the connection is therefore all a
+	// NATed node needs to stay reachable -- the relay does not have to dial it.
+	links map[string]transport.Link
 }
 
 // relay returns the hub, creating it on first use.
@@ -124,6 +132,9 @@ func (a *Agent) now() time.Time {
 // A TCP link carries exactly one stream, so the wait group matters: closing the
 // link before its handler finishes would truncate the response.
 func (a *Agent) HandleLink(ctx context.Context, link transport.Link) {
+	peer := link.PeerInfo().NodeID.Raw()
+	a.rememberLink(peer, link)
+	defer a.forgetLink(peer, link)
 	defer link.Close()
 
 	var wg sync.WaitGroup
@@ -132,6 +143,9 @@ func (a *Agent) HandleLink(ctx context.Context, link transport.Link) {
 	for {
 		stream, err := link.AcceptStream(ctx)
 		if err != nil {
+			if os.Getenv("RAA_DEBUG") != "" {
+				fmt.Fprintf(os.Stderr, "links: peer %s link closed: %v\n", peer, err)
+			}
 			return
 		}
 		wg.Add(1)
@@ -224,6 +238,53 @@ func (a *Agent) handleStream(ctx context.Context, link transport.Link, stream tr
 		a.record(peerID, open.GetResourceId(), "ok", open.GetOp())
 	}
 	_ = wire.WriteFrame(stream, end)
+}
+
+// rememberLink keeps the newest connection to a peer.
+func (a *Agent) rememberLink(peer string, link transport.Link) {
+	a.linksMu.Lock()
+	defer a.linksMu.Unlock()
+	if a.links == nil {
+		a.links = map[string]transport.Link{}
+	}
+	// Keep the first connection to a peer: short-lived ones (a push, an
+	// upgrade) come and go, and overwriting would erase the long-lived channel
+	// a NATed node keeps to the relay the moment the short one closes.
+	if _, ok := a.links[peer]; !ok {
+		a.links[peer] = link
+	}
+	if os.Getenv("RAA_DEBUG") != "" {
+		fmt.Fprintf(os.Stderr, "links: registered %s (holding %d)\n", peer, len(a.links))
+	}
+}
+
+func (a *Agent) forgetLink(peer string, link transport.Link) {
+	a.linksMu.Lock()
+	defer a.linksMu.Unlock()
+	if a.links[peer] == link {
+		delete(a.links, peer)
+	}
+}
+
+// OpenTo returns a live connection to a peer, or nil when there is none.
+//
+// This is how the relay reaches a node behind NAT: the node dialled in, so the
+// connection exists, and its direction does not restrict who may open streams.
+func (a *Agent) OpenTo(peer identity.NodeID) transport.Link {
+	a.linksMu.Lock()
+	defer a.linksMu.Unlock()
+	link := a.links[peer.Raw()]
+	if os.Getenv("RAA_DEBUG") != "" {
+		fmt.Fprintf(os.Stderr, "links: lookup %s -> %v (holding %d)\n", peer, link != nil, len(a.links))
+	}
+	return link
+}
+
+// Links reports how many peers are currently connected.
+func (a *Agent) Links() int {
+	a.linksMu.Lock()
+	defer a.linksMu.Unlock()
+	return len(a.links)
 }
 
 // handleRelay pairs two peers and forwards opaque bytes between them.
