@@ -15,6 +15,7 @@ import (
 
 	"github.com/thinkingl/remote_anything_anywhere/internal/identity"
 	"github.com/thinkingl/remote_anything_anywhere/internal/names"
+	"github.com/thinkingl/remote_anything_anywhere/internal/peeraddrs"
 	raav1 "github.com/thinkingl/remote_anything_anywhere/internal/proto/raav1"
 	"github.com/thinkingl/remote_anything_anywhere/internal/resource"
 	"github.com/thinkingl/remote_anything_anywhere/internal/store"
@@ -288,6 +289,7 @@ func (a *Aggregator) fetchInto(ctx context.Context, p store.Peer, info NodeInfo)
 		})
 	}
 	info.Name = reply.GetNodeName()
+	peeraddrs.Remember(a.Store, p.NodeID, reply.GetAddrs())
 	info.Version = reply.GetVersion()
 	info.Addrs = reply.GetAddrs()
 	info.OS = reply.GetGoos()

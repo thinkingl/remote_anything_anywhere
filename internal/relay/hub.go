@@ -36,6 +36,10 @@ var DefaultLimits = Limits{
 type exchange struct {
 	peerCh chan transport.Stream
 	done   chan struct{}
+	// self is the node that is waiting. A second stream from the same node is
+	// not a partner: it means the first one went stale.
+	self    identity.NodeID
+	abandon chan struct{}
 }
 
 // Hub pairs relay streams and forwards bytes between them.
@@ -67,18 +71,34 @@ func (h *Hub) Serve(ctx context.Context, self, peer identity.NodeID, stream tran
 	key := pairKey(self, peer)
 
 	h.mu.Lock()
-	if ex, ok := h.waiting[key]; ok {
-		delete(h.waiting, key)
-		h.mu.Unlock()
-		ex.peerCh <- stream
-		select {
-		case <-ex.done:
-		case <-ctx.Done():
+	ex, ok := h.waiting[key]
+	if ok {
+		if ex.self == self {
+			// Same node twice: the waiting stream is stale. Replace it rather
+			// than pair a node with itself.
+			delete(h.waiting, key)
+			close(ex.abandon)
+			ok = false
+		} else {
+			delete(h.waiting, key)
+			h.mu.Unlock()
+			ex.peerCh <- stream
+			select {
+			case <-ex.done:
+			case <-ctx.Done():
+			}
+			return nil
 		}
-		return nil
 	}
-	ex := &exchange{peerCh: make(chan transport.Stream, 1), done: make(chan struct{})}
-	h.waiting[key] = ex
+	if !ok {
+		ex = &exchange{
+			peerCh:  make(chan transport.Stream, 1),
+			done:    make(chan struct{}),
+			self:    self,
+			abandon: make(chan struct{}),
+		}
+		h.waiting[key] = ex
+	}
 	h.mu.Unlock()
 
 	var other transport.Stream
@@ -89,6 +109,9 @@ func (h *Hub) Serve(ctx context.Context, self, peer identity.NodeID, stream tran
 		delete(h.waiting, key)
 		h.mu.Unlock()
 		return fmt.Errorf("relay: no peer arrived for %s within %s", peer, h.limits.PairWait)
+	case <-ex.abandon:
+		_ = stream.Close()
+		return fmt.Errorf("relay: waiting stream for %s was replaced", peer)
 	case <-ctx.Done():
 		h.mu.Lock()
 		delete(h.waiting, key)

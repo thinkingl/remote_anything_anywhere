@@ -22,6 +22,7 @@ import (
 	"github.com/thinkingl/remote_anything_anywhere/internal/names"
 	"github.com/thinkingl/remote_anything_anywhere/internal/node"
 	"github.com/thinkingl/remote_anything_anywhere/internal/pairing"
+	"github.com/thinkingl/remote_anything_anywhere/internal/peeraddrs"
 	"github.com/thinkingl/remote_anything_anywhere/internal/peersync"
 	"github.com/thinkingl/remote_anything_anywhere/internal/policy"
 	raav1 "github.com/thinkingl/remote_anything_anywhere/internal/proto/raav1"
@@ -191,7 +192,11 @@ func (a *Agent) handleStream(ctx context.Context, link transport.Link, stream tr
 		// stream open so the marking lives exactly as long as the channel.
 		a.markControl(peerID.Raw(), link)
 		defer a.unmarkControl(peerID.Raw(), link)
-		<-ctx.Done()
+		// Block until the peer closes the stream, which happens when its
+		// connection goes away. Waiting on the server context instead would
+		// never release the marking and would keep the link's handlers alive.
+		var one [1]byte
+		_, _ = stream.Read(one[:])
 		return
 	}
 	if opener.GetInfo() != nil {
@@ -458,6 +463,7 @@ func (a *Agent) handleInfoPush(link transport.Link, stream transport.Stream, pus
 	if _, err := names.AdoptCluster(a.Node.Store, push.GetClusterName(), push.GetClusterNameAt()); err != nil {
 		return
 	}
+	peeraddrs.Remember(a.Node.Store, peer, push.GetAddrs())
 	a.Collector.Push(peer, out, clusterinfo.Pushed{
 		Name: push.GetNodeName(), Version: push.GetVersion(),
 		OS: push.GetGoos(), Arch: push.GetGoarch(), Addrs: push.GetAddrs(),

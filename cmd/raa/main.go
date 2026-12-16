@@ -31,6 +31,7 @@ import (
 	"github.com/thinkingl/remote_anything_anywhere/internal/node"
 	"github.com/thinkingl/remote_anything_anywhere/internal/pairing"
 	"github.com/thinkingl/remote_anything_anywhere/internal/paths"
+	"github.com/thinkingl/remote_anything_anywhere/internal/peeraddrs"
 	"github.com/thinkingl/remote_anything_anywhere/internal/peersync"
 	raav1 "github.com/thinkingl/remote_anything_anywhere/internal/proto/raav1"
 	"github.com/thinkingl/remote_anything_anywhere/internal/punch"
@@ -232,6 +233,8 @@ func cmdServe(layout paths.Layout, cfg *config.Config, args []string, stdout, st
 	forwardID := fs.String("forward-id", "ssh", "resource id for --forward")
 	advertiseFlag := fs.String("advertise", "", "address(es) to put in invites, comma separated")
 	unit := fs.String("unit", "", "systemd unit to restart after a remote upgrade (e.g. raa.service)")
+	meshMax := fs.Int("mesh-max", 8, "keep up to this many peer links alive even when idle (0 disables)")
+	meshInterval := fs.Duration("mesh-interval", 30*time.Second, "how often to try establishing idle mesh links")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -424,6 +427,12 @@ func cmdServe(layout paths.Layout, cfg *config.Config, args []string, stdout, st
 
 	go pushInfoLoop(ctx, n, registry, agg)
 
+	// A cluster should stay connected while idle. The mesh keeps a few peer
+	// links established even with no traffic, so a later request does not have
+	// to pay for a fresh handshake -- and so a node learns whether it can reach
+	// its peers before it needs them.
+	go meshLoop(ctx, n, ag, *relayAddr, *meshMax, *meshInterval)
+
 	// Refresh the cluster view in the background. Names and membership travel
 	// with the info exchange, and the exchange only runs when something asks
 	// for a view -- so without this a node learns a rename only when somebody
@@ -449,7 +458,14 @@ func cmdServe(layout paths.Layout, cfg *config.Config, args []string, stdout, st
 			fmt.Fprintf(stderr, "raa: %v\n", err)
 			return 1
 		}
+		// Only the higher node id listens; the lower one dials. A lower-id
+		// node that pre-opened would dial with no partner, time out after the
+		// handshake deadline, and leave a dead stream in the relay's table --
+		// which the next request from the same node would pair with.
 		for _, p := range peers {
+			if n.ID.ID.Raw() < p.NodeID.Raw() {
+				continue
+			}
 			go relayLoop(ctx, n, ag, *relayAddr, p.NodeID, stdout, stderr)
 		}
 		fmt.Fprintf(stdout, "relay:  %s (%d peers)\n", *relayAddr, len(peers))
@@ -554,6 +570,74 @@ func refreshLoop(ctx context.Context, agg *clusterinfo.Aggregator) {
 			agg.Snapshot(ctx)
 		}
 	}
+}
+
+// meshLoop keeps up to max peer connections alive by dialling peers the node
+// is not currently connected to, from addresses it has learned.
+func meshLoop(ctx context.Context, n *node.Node, ag *agent.Agent, relay string, max int, interval time.Duration) {
+	if max <= 0 || interval <= 0 {
+		return
+	}
+	var inflight sync.Map
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		if ag.Links() >= max {
+			continue
+		}
+		peers, err := n.Store.ListPeers()
+		if err != nil {
+			continue
+		}
+		for _, p := range peers {
+			if p.NodeID == n.ID.ID || ag.OpenTo(p.NodeID) != nil {
+				continue
+			}
+			if ag.Links() >= max {
+				break
+			}
+			if _, busy := inflight.LoadOrStore(p.NodeID.Raw(), struct{}{}); busy {
+				continue
+			}
+			go func(p store.Peer) {
+				defer inflight.Delete(p.NodeID.Raw())
+				link, ok := dialMesh(ctx, n, p, relay)
+				if !ok {
+					return
+				}
+				ag.HandleLink(ctx, link)
+				link.Close()
+			}(p)
+		}
+	}
+}
+
+// dialMesh tries remembered addresses first, then the relay.
+func dialMesh(ctx context.Context, n *node.Node, p store.Peer, relay string) (transport.Link, bool) {
+	addrs := peeraddrs.Load(n.Store, p.NodeID)
+	if p.LastAddr != "" {
+		addrs = append(addrs, p.LastAddr)
+	}
+	for _, addr := range addrs {
+		dctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+		link, err := transport.DialWithRetryMode(dctx, addr, n.ID, transport.ModeAuto, 1)
+		cancel()
+		if err == nil {
+			return link, true
+		}
+	}
+	if relay != "" {
+		link, err := transport.DialRelay(ctx, relay, n.ID, p.NodeID)
+		if err == nil {
+			return link, true
+		}
+	}
+	return nil, false
 }
 
 // keepLinkToRelay holds one connection to the relay and serves the streams it
