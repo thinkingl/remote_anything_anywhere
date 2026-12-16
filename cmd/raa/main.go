@@ -466,6 +466,12 @@ func cmdServe(layout paths.Layout, cfg *config.Config, args []string, stdout, st
 			if n.ID.ID.Raw() < p.NodeID.Raw() {
 				continue
 			}
+			// The relay cannot relay to itself, so a waiting stream for it
+			// can never be paired; skip it instead of logging a failure
+			// every five seconds.
+			if isRelay(n.Store, p, *relayAddr) {
+				continue
+			}
 			go relayLoop(ctx, n, ag, *relayAddr, p.NodeID, stdout, stderr)
 		}
 		fmt.Fprintf(stdout, "relay:  %s (%d peers)\n", *relayAddr, len(peers))
@@ -572,6 +578,38 @@ func refreshLoop(ctx context.Context, agg *clusterinfo.Aggregator) {
 	}
 }
 
+// syncMembership keeps the node's view of the cluster current over the
+// connection it already holds to the relay. Without it a node that joined
+// after this one is never learned, and relay streams can never be opened for
+// it.
+func syncMembership(ctx context.Context, n *node.Node, link transport.Link) {
+	for {
+		_ = peersync.Exchange(ctx, link, n.Store, n.ClusterID, n.ID.ID)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(60 * time.Second):
+		}
+	}
+}
+
+// isRelay reports whether a peer is the relay this node pre-opens through:
+// a waiting stream aimed at the relay itself can never be paired.
+func isRelay(st *store.Store, p store.Peer, relayAddr string) bool {
+	if relayAddr == "" {
+		return false
+	}
+	if p.LastAddr == relayAddr {
+		return true
+	}
+	for _, a := range peeraddrs.Load(st, p.NodeID) {
+		if a == relayAddr {
+			return true
+		}
+	}
+	return false
+}
+
 // meshLoop keeps up to max peer connections alive by dialling peers the node
 // is not currently connected to, from addresses it has learned.
 func meshLoop(ctx context.Context, n *node.Node, ag *agent.Agent, relay string, max int, interval time.Duration) {
@@ -656,6 +694,7 @@ func keepLinkToRelay(ctx context.Context, n *node.Node, ag *agent.Agent, addr st
 		// Declare this connection as the node's persistent channel before
 		// serving it: the relay then knows which link to prefer.
 		markControlStream(ctx, n, link, stderr)
+		go syncMembership(ctx, n, link)
 		ag.HandleLink(ctx, link)
 		link.Close()
 		select {
@@ -686,11 +725,15 @@ func relayLoop(ctx context.Context, n *node.Node, ag *agent.Agent, relayAddr str
 			continue
 		}
 		fmt.Fprintf(stdout, "relayed link to %s established\n", peer)
-		ag.HandleLink(ctx, link)
+		// Serve the link in the background and go straight back to waiting
+		// for a partner. Blocking here meant one established link took the
+		// only waiting stream for that peer, so every later request from it
+		// timed out at the relay.
+		go ag.HandleLink(ctx, link)
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(time.Second):
+		case <-time.After(200 * time.Millisecond):
 		}
 	}
 }
