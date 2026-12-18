@@ -202,6 +202,10 @@ func (a *Agent) handleStream(ctx context.Context, link transport.Link, stream tr
 		_, _ = stream.Read(one[:])
 		return
 	}
+	if req := opener.GetCommand(); req != nil {
+		a.handleCommand(ctx, link, stream, req)
+		return
+	}
 	if req := opener.GetPing(); req != nil {
 		_ = wire.WriteFrame(stream, &raav1.Pong{
 			Seq: req.GetSeq(), SentNs: req.GetSentNs(), RecvNs: time.Now().UnixNano(),

@@ -28,6 +28,7 @@ func cmdPing(layout paths.Layout, args []string, stdout, stderr io.Writer) int {
 	peer := fs.String("peer", "", "target node id (via the relay when --via is set)")
 	via := fs.String("via", "", "relay address")
 	addr := fs.String("addr", "", "direct address of the target")
+	executor := fs.String("executor", "", "node id that performs the test (default: this node)")
 	mode := fs.String("transport", "auto", "quic, tcp or auto (direct only)")
 	interval := fs.Duration("interval", 500*time.Millisecond, "time between probes")
 	timeout := fs.Duration("timeout", 2*time.Second, "how long to wait for a reply")
@@ -55,12 +56,16 @@ func cmdPing(layout paths.Layout, args []string, stdout, stderr io.Writer) int {
 	// instance lock this command would otherwise take.
 	if base, token, err := consoleEndpoint(layout); err == nil {
 		return pingViaAPI(base, token, map[string]any{
-			"peer": *peer, "via": *via, "addr": *addr,
+			"peer": *peer, "via": *via, "addr": *addr, "executor": *executor,
 			"interval_ms": int(interval.Milliseconds()), "timeout_ms": int(timeout.Milliseconds()),
 			"duration_s": int(duration.Seconds()), "count": *count,
 		}, *asJSON, stdout, stderr)
 	}
 
+	if *executor != "" {
+		fmt.Fprintln(stderr, "raa: --executor needs a running node (start `raa serve` first)")
+		return 1
+	}
 	n, err := node.Open(layout, node.Options{})
 	if err != nil {
 		fmt.Fprintf(stderr, "raa: %v\n", err)

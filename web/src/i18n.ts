@@ -44,6 +44,7 @@ const zh: Record<string, string> = {
     "沿真实路径向目标发探测，区分丢包和整段不通的时间窗。",
   target: "目标",
   via: "中继",
+  "executed by": "执行节点",
   seconds: "秒数",
   "interval ms": "间隔(ms)",
   start: "开始",

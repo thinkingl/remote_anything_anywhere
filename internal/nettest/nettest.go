@@ -59,6 +59,9 @@ type Result struct {
 	Max        time.Duration `json:"max_ns"`
 	Outages    []Outage      `json:"outages"`
 	Finished   time.Time     `json:"finished"`
+	// Error is set when the run could not be started at all (for example the
+	// executor could not be reached). Empty for a normal run.
+	Error string `json:"error,omitempty"`
 }
 
 // Dial opens the link a probe runs on. Implementations may dial directly or
@@ -241,18 +244,14 @@ type run struct {
 }
 
 // Start launches a run and returns its id.
-//
-// The run gets its own deadline: a caller's request context is cancelled as
-// soon as its response is written, which would end the test before the first
-// probe.
 func (r *Runner) Start(opts Options, dial DialFunc) string {
-	limit := opts.Duration + 30*time.Second
-	if opts.Count > 0 {
-		if c := time.Duration(opts.Count)*opts.Interval*3 + 30*time.Second; c > limit {
-			limit = c
-		}
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	return r.StartFunc(func(ctx context.Context) Result { return Run(ctx, opts, dial) })
+}
+
+// StartFunc launches any run: the work decides its own outcome. Used for
+// tests executed by another node, where this node only sends the command and
+// waits for the result.
+func (r *Runner) StartFunc(fn func(ctx context.Context) Result) string {
 	r.mu.Lock()
 	if r.runs == nil {
 		r.runs = map[string]*run{}
@@ -264,8 +263,9 @@ func (r *Runner) Start(opts Options, dial DialFunc) string {
 	r.mu.Unlock()
 
 	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 		defer cancel()
-		res := Run(ctx, opts, dial)
+		res := fn(ctx)
 		rn.mu.Lock()
 		rn.result = res
 		rn.state = "done"

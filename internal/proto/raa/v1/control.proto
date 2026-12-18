@@ -153,7 +153,21 @@ message StreamOpen {
     ManageRequest manage = 8;
     ControlOpen control = 9;
     Ping ping = 10;
+    Command command = 11;
   }
+}
+
+// Command asks a peer to perform an operation and return its outcome. The
+// op names what to do; args is JSON interpreted by the op.
+message Command {
+  string op = 1;
+  bytes args = 2;
+}
+
+message CommandResult {
+  bool ok = 1;
+  bytes data = 2;
+  string error = 3;
 }
 
 // Ping measures the path to the peer. The timestamp is echoed back so the

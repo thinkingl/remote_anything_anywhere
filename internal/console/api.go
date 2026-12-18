@@ -18,9 +18,11 @@ import (
 	"github.com/thinkingl/remote_anything_anywhere/internal/nettest"
 	"github.com/thinkingl/remote_anything_anywhere/internal/node"
 	"github.com/thinkingl/remote_anything_anywhere/internal/pairing"
+	raav1 "github.com/thinkingl/remote_anything_anywhere/internal/proto/raav1"
 	"github.com/thinkingl/remote_anything_anywhere/internal/resource"
 	"github.com/thinkingl/remote_anything_anywhere/internal/store"
 	"github.com/thinkingl/remote_anything_anywhere/internal/transport"
+	"github.com/thinkingl/remote_anything_anywhere/internal/wire"
 )
 
 // Config is everything the console needs to describe this node.
@@ -325,6 +327,7 @@ func Handler(cfg Config) http.Handler {
 			Peer       string `json:"peer"`
 			Via        string `json:"via"`
 			Addr       string `json:"addr"`
+			Executor   string `json:"executor"`
 			IntervalMs int    `json:"interval_ms"`
 			TimeoutMs  int    `json:"timeout_ms"`
 			DurationS  int    `json:"duration_s"`
@@ -360,6 +363,31 @@ func Handler(cfg Config) http.Handler {
 		via := req.Via
 		addr := req.Addr
 		ident := cfg.Node.ID
+
+		// An executor runs the test with its own identity and its own links:
+		// that is how a node the requester cannot dial gets measured.
+		if req.Executor != "" && req.Executor != ident.ID.Raw() {
+			execID, err := identity.ParseNodeID(req.Executor)
+			if err != nil {
+				writeError(w, http.StatusBadRequest, err)
+				return
+			}
+			args, _ := json.Marshal(map[string]any{
+				"target": req.Peer, "via": req.Via, "addr": req.Addr,
+				"interval_ms": req.IntervalMs, "timeout_ms": req.TimeoutMs,
+				"duration_s": req.DurationS, "count": req.Count,
+			})
+			id := cfg.Ping.StartFunc(func(ctx context.Context) nettest.Result {
+				res, err := runRemotePing(ctx, cfg, execID, args, req.Via)
+				if err != nil {
+					return nettest.Result{Probes: []nettest.Probe{}, Outages: []nettest.Outage{}, Error: err.Error()}
+				}
+				return res
+			})
+			writeJSON(w, http.StatusAccepted, map[string]string{"id": id})
+			return
+		}
+
 		dial := func(ctx context.Context) (transport.Link, error) {
 			dctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 			defer cancel()
@@ -719,3 +747,66 @@ func (s *Server) Serve() error {
 
 // Close shuts the listener down.
 func (s *Server) Close() error { return s.http.Close() }
+
+// runRemotePing asks another cluster node to run a ping and returns its result.
+func runRemotePing(ctx context.Context, cfg Config, exec identity.NodeID, args []byte, via string) (nettest.Result, error) {
+	var res nettest.Result
+	link, err := dialExecutor(ctx, cfg, exec, via)
+	if err != nil {
+		return res, fmt.Errorf("executor unreachable: %w", err)
+	}
+	defer link.Close()
+	stream, err := link.OpenStream(ctx)
+	if err != nil {
+		return res, err
+	}
+	defer stream.Close()
+	_ = stream.SetDeadline(time.Now().Add(14 * time.Minute))
+	if err := wire.WriteFrame(stream, &raav1.StreamOpen{
+		Kind: &raav1.StreamOpen_Command{Command: &raav1.Command{Op: "ping", Args: args}},
+	}); err != nil {
+		return res, err
+	}
+	var reply raav1.CommandResult
+	if err := wire.ReadFrame(stream, &reply); err != nil {
+		return res, err
+	}
+	if !reply.GetOk() {
+		return res, fmt.Errorf("executor refused: %s", reply.GetError())
+	}
+	if err := json.Unmarshal(reply.GetData(), &res); err != nil {
+		return res, fmt.Errorf("executor returned malformed result: %w", err)
+	}
+	return res, nil
+}
+
+// dialExecutor reaches the executor: direct addresses from the cluster view
+// first, then the relay.
+func dialExecutor(ctx context.Context, cfg Config, exec identity.NodeID, via string) (transport.Link, error) {
+	var addrs []string
+	if cfg.Cluster != nil {
+		for _, n := range cfg.Cluster.Snapshot(ctx) {
+			if n.NodeID == exec {
+				addrs = n.Addrs
+				break
+			}
+		}
+	}
+	var lastErr error
+	for _, a := range addrs {
+		dctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+		l, err := transport.DialWithRetryMode(dctx, a, cfg.Node.ID, transport.ModeAuto, 1)
+		cancel()
+		if err == nil {
+			return l, nil
+		}
+		lastErr = err
+	}
+	if via != "" {
+		return transport.DialRelay(ctx, via, cfg.Node.ID, exec)
+	}
+	if lastErr != nil {
+		return nil, lastErr
+	}
+	return nil, errors.New("no address for executor")
+}

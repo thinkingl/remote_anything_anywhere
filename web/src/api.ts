@@ -114,6 +114,7 @@ export interface NetResult {
   p95_ns: number;
   max_ns: number;
   outages: NetOutage[];
+  error?: string;
 }
 
 export interface JobStep {

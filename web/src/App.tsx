@@ -683,6 +683,7 @@ export function NetTest({ nodes }: { nodes: ClusterNode[] }) {
     return "";
   })();
   const [peer, setPeer] = useState(others[0]?.node_id ?? "");
+  const [executor, setExecutor] = useState("");
   const [via, setVia] = useState(relayAddr);
   const [durationS, setDurationS] = useState(20);
   const [intervalMs, setIntervalMs] = useState(500);
@@ -696,7 +697,7 @@ export function NetTest({ nodes }: { nodes: ClusterNode[] }) {
     setResult(null);
     try {
       const { id } = await api.startPing({
-        peer, via, duration_s: durationS, interval_ms: intervalMs, timeout_ms: 2000,
+        peer, via, executor, duration_s: durationS, interval_ms: intervalMs, timeout_ms: 2000,
       });
       for (;;) {
         await new Promise((r) => setTimeout(r, 1000));
@@ -729,6 +730,14 @@ export function NetTest({ nodes }: { nodes: ClusterNode[] }) {
             ))}
           </select>
         </label>{" "}
+        <label>{t("executed by")}{" "}
+          <select value={executor} onChange={(e) => setExecutor(e.target.value)}>
+            <option value="">{t("this node")}</option>
+            {nodes.map((n) => (
+              <option key={n.node_id} value={n.node_id}>{n.name || groupID(n.node_id)}</option>
+            ))}
+          </select>
+        </label>{" "}
         <label>{t("via")}{" "}
           <input value={via} onChange={(e) => setVia(e.target.value)} style={{ width: "14rem" }} />
         </label>{" "}
@@ -744,6 +753,7 @@ export function NetTest({ nodes }: { nodes: ClusterNode[] }) {
 
       {result && (
         <section>
+          {result.error && <div className="error">{result.error}</div>}
           <dl className="meta">
             <dt className="muted">{t("sent")}</dt><dd>{result.sent}</dd>
             <dt className="muted">{t("received")}</dt><dd>{result.received}</dd>
