@@ -1,7 +1,7 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { ClusterTable, JobsView, Topology } from "./App";
+import { ClusterTable, JobsView, NetTest, Topology } from "./App";
 import type { ClusterNode, Job } from "./api";
 
 // These tests exist because a nil slice in Go arrives as null in JSON, and a
@@ -123,6 +123,29 @@ describe("node console link", () => {
 
     render(<ClusterTable nodes={nodes} />);
     expect(screen.queryByText("open")).toBeNull();
+  });
+});
+
+describe("network test panel", () => {
+  it("renders with no peers and disables start", () => {
+    render(<NetTest nodes={[]} />);
+    expect(screen.getByText("Network test")).toBeTruthy();
+    const start = screen.getByText("start") as HTMLButtonElement;
+    expect(start.disabled).toBe(true);
+  });
+
+  it("prefills the relay address from a public-entry resource", () => {
+    const nodes = [
+      { node_id: "AAAAAAAAAAAAAAAA", current: true, reachable: true, resources: [] },
+      {
+        node_id: "BBBBBBBBBBBBBBBB", current: false, reachable: true,
+        resources: [{ id: "public-entry", kind: "net.public-entry", title: "", visibility: "peers", operations: [], params: { addresses: "relay.example:3000" } }],
+      },
+    ] as unknown as ClusterNode[];
+
+    render(<NetTest nodes={nodes} />);
+    const via = screen.getByDisplayValue("relay.example:3000") as HTMLInputElement;
+    expect(via.value).toBe("relay.example:3000");
   });
 });
 

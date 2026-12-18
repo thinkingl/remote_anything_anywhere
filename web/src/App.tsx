@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, ApiError } from "./api";
 import { LangContext, LANGUAGES, initialLang, useT, type Lang } from "./i18n";
-import type { AuditEntry, ClusterNode, Grant, Job, Peer, Resource, SelfInfo } from "./api";
+import type { AuditEntry, ClusterNode, Grant, Job, NetResult, Peer, Resource, SelfInfo } from "./api";
 
-type Tab = "overview" | "peers" | "resources" | "grants" | "audit" | "jobs";
+type Tab = "overview" | "peers" | "resources" | "grants" | "audit" | "jobs" | "net";
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "overview", label: "Overview" },
@@ -12,6 +12,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "grants", label: "Grants" },
   { id: "audit", label: "Audit" },
   { id: "jobs", label: "Jobs" },
+  { id: "net", label: "Net" },
 ];
 
 const POLL_MS = 3000;
@@ -186,6 +187,7 @@ export default function App() {
         />
       )}
       {tab === "audit" && <Audit entries={audit} />}
+      {tab === "net" && <NetTest nodes={nodes} />}
       {tab === "jobs" && <JobsView jobs={jobs} busy={busy} onStart={(v) => mutate(() => api.startUpgrade(v))} onCancel={(id) => mutate(() => api.cancelJob(id))} />}
     </main>
     </LangContext.Provider>
@@ -664,6 +666,100 @@ function GrantsTab({
             ))}
           </tbody>
         </table>
+      )}
+    </>
+  );
+}
+
+export function NetTest({ nodes }: { nodes: ClusterNode[] }) {
+  const t = useT();
+  const others = nodes.filter((n) => !n.current);
+  const relayAddr = (() => {
+    for (const n of nodes) {
+      for (const r of n.resources ?? []) {
+        if (r.kind === "net.public-entry" && r.params?.addresses) return r.params.addresses.split(",")[0];
+      }
+    }
+    return "";
+  })();
+  const [peer, setPeer] = useState(others[0]?.node_id ?? "");
+  const [via, setVia] = useState(relayAddr);
+  const [durationS, setDurationS] = useState(20);
+  const [intervalMs, setIntervalMs] = useState(500);
+  const [running, setRunning] = useState(false);
+  const [error, setError] = useState("");
+  const [result, setResult] = useState<NetResult | null>(null);
+
+  async function start() {
+    setRunning(true);
+    setError("");
+    setResult(null);
+    try {
+      const { id } = await api.startPing({
+        peer, via, duration_s: durationS, interval_ms: intervalMs, timeout_ms: 2000,
+      });
+      for (;;) {
+        await new Promise((r) => setTimeout(r, 1000));
+        const resp = await api.pingResult(id);
+        if (resp.state === "done") {
+          setResult(resp.result);
+          break;
+        }
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setRunning(false);
+    }
+  }
+
+  const ms = (ns: number) => `${(ns / 1e6).toFixed(1)}ms`;
+
+  return (
+    <>
+      <section style={{ marginBottom: "1.5rem", border: "1px solid #2a2f3a", borderRadius: 6, padding: "0.75rem" }}>
+        <h3 style={{ fontSize: "0.95rem", margin: "0 0 0.5rem" }}>{t("Network test")}</h3>
+        <div className="muted" style={{ fontSize: "0.85em", marginBottom: "0.5rem" }}>
+          {t("Sends probes over the real path to the target and separates loss from blackout windows.")}
+        </div>
+        <label>{t("target")}{" "}
+          <select value={peer} onChange={(e) => setPeer(e.target.value)}>
+            {others.map((n) => (
+              <option key={n.node_id} value={n.node_id}>{n.name || groupID(n.node_id)}</option>
+            ))}
+          </select>
+        </label>{" "}
+        <label>{t("via")}{" "}
+          <input value={via} onChange={(e) => setVia(e.target.value)} style={{ width: "14rem" }} />
+        </label>{" "}
+        <label>{t("seconds")}{" "}
+          <input type="number" value={durationS} onChange={(e) => setDurationS(Number(e.target.value))} style={{ width: "4rem" }} />
+        </label>{" "}
+        <label>{t("interval ms")}{" "}
+          <input type="number" value={intervalMs} onChange={(e) => setIntervalMs(Number(e.target.value))} style={{ width: "5rem" }} />
+        </label>{" "}
+        <button disabled={running || !peer || !via} onClick={start}>{running ? t("running…") : t("start")}</button>
+        {error && <span className="error" style={{ marginLeft: "0.75rem" }}>{error}</span>}
+      </section>
+
+      {result && (
+        <section>
+          <dl className="meta">
+            <dt className="muted">{t("sent")}</dt><dd>{result.sent}</dd>
+            <dt className="muted">{t("received")}</dt><dd>{result.received}</dd>
+            <dt className="muted">{t("lost")}</dt><dd>{result.loss_pct.toFixed(1)}% (link {result.link_fail}, timeout {result.timeout}, bad {result.bad})</dd>
+            <dt className="muted">RTT</dt><dd>min {ms(result.min_ns)} · avg {ms(result.avg_ns)} · p50 {ms(result.p50_ns)} · p95 {ms(result.p95_ns)} · max {ms(result.max_ns)}</dd>
+            <dt className="muted">{t("reconnects")}</dt><dd>{result.reconnects}</dd>
+            <dt className="muted">{t("outages")}</dt>
+            <dd>
+              {result.outages.length === 0 ? "none" : result.outages.map((o) => (
+                <div key={o.from}>
+                  {o.from} → {o.to} ({(o.duration_ns / 1e9).toFixed(1)}s, {o.probes} probes, {o.kind})
+                </div>
+              ))}
+            </dd>
+          </dl>
+        </section>
       )}
     </>
   );

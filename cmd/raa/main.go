@@ -30,6 +30,7 @@ import (
 	"github.com/thinkingl/remote_anything_anywhere/internal/identity"
 	"github.com/thinkingl/remote_anything_anywhere/internal/jobs"
 	"github.com/thinkingl/remote_anything_anywhere/internal/names"
+	"github.com/thinkingl/remote_anything_anywhere/internal/nettest"
 	"github.com/thinkingl/remote_anything_anywhere/internal/node"
 	"github.com/thinkingl/remote_anything_anywhere/internal/pairing"
 	"github.com/thinkingl/remote_anything_anywhere/internal/paths"
@@ -412,6 +413,7 @@ func cmdServe(layout paths.Layout, cfg *config.Config, args []string, stdout, st
 		Pairing:   pairMgr,
 		Cluster:   agg,
 		DataDir:   layout.DataRoot,
+		Ping:      &nettest.Runner{},
 		SelfLinks: ag.LinksSnapshot,
 		Advertise: advertise,
 	}, *consoleAddr)

@@ -55,6 +55,7 @@ export interface Peer {
 }
 
 export interface Resource {
+  params?: Record<string, string>;
   id: string;
   kind: string;
   title: string;
@@ -81,6 +82,38 @@ export interface ClusterNode {
   reachable: boolean;
   error?: string;
   resources: Resource[];
+}
+
+export interface NetProbe {
+  seq: number;
+  at: string;
+  rtt_ns: number;
+  ok: boolean;
+  kind?: string;
+  err?: string;
+}
+export interface NetOutage {
+  from: string;
+  to: string;
+  duration_ns: number;
+  probes: number;
+  kind: string;
+}
+export interface NetResult {
+  probes: NetProbe[];
+  reconnects: number;
+  sent: number;
+  received: number;
+  loss_pct: number;
+  link_fail: number;
+  timeout: number;
+  bad: number;
+  min_ns: number;
+  avg_ns: number;
+  p50_ns: number;
+  p95_ns: number;
+  max_ns: number;
+  outages: NetOutage[];
 }
 
 export interface JobStep {
@@ -125,6 +158,9 @@ export const api = {
   self: () => request<SelfInfo>("/api/v1/self"),
   peers: () => request<{ peers: Peer[] }>("/api/v1/peers"),
   resources: () => request<{ resources: Resource[] }>("/api/v1/resources"),
+  startPing: (body: Record<string, unknown>) =>
+    request<{ id: string }>("/api/v1/net/ping", { method: "POST", body: JSON.stringify(body) }),
+  pingResult: (id: string) => request<{ state: string; result: NetResult }>(`/api/v1/net/ping/${id}`),
   jobs: () => request<{ jobs: Job[] }>("/api/v1/jobs"),
   startUpgrade: (version: string) =>
     request<{ id: string }>("/api/v1/jobs/upgrade", {

@@ -1,6 +1,7 @@
 package console
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,10 +15,12 @@ import (
 	"github.com/thinkingl/remote_anything_anywhere/internal/identity"
 	"github.com/thinkingl/remote_anything_anywhere/internal/jobs"
 	"github.com/thinkingl/remote_anything_anywhere/internal/names"
+	"github.com/thinkingl/remote_anything_anywhere/internal/nettest"
 	"github.com/thinkingl/remote_anything_anywhere/internal/node"
 	"github.com/thinkingl/remote_anything_anywhere/internal/pairing"
 	"github.com/thinkingl/remote_anything_anywhere/internal/resource"
 	"github.com/thinkingl/remote_anything_anywhere/internal/store"
+	"github.com/thinkingl/remote_anything_anywhere/internal/transport"
 )
 
 // Config is everything the console needs to describe this node.
@@ -33,6 +36,8 @@ type Config struct {
 	Cluster *clusterinfo.Aggregator
 	// DataDir locates artifacts for jobs started from the console.
 	DataDir string
+	// Ping runs network tests started from the console.
+	Ping *nettest.Runner
 	// SelfLinks reports this node's live links, for the topology.
 	SelfLinks func() map[string]string
 	// Advertise is what invites tell the joiner to dial.
@@ -314,6 +319,71 @@ func Handler(cfg Config) http.Handler {
 		UpdatedAt int64         `json:"updated_at"`
 		Steps     []jobStepView `json:"steps"`
 	}
+
+	api.HandleFunc("POST /api/v1/net/ping", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Peer       string `json:"peer"`
+			Via        string `json:"via"`
+			Addr       string `json:"addr"`
+			IntervalMs int    `json:"interval_ms"`
+			TimeoutMs  int    `json:"timeout_ms"`
+			DurationS  int    `json:"duration_s"`
+			Count      int    `json:"count"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, errors.New("malformed request body"))
+			return
+		}
+		if req.Peer == "" && req.Addr == "" {
+			writeError(w, http.StatusBadRequest, errors.New("peer (with via) or addr is required"))
+			return
+		}
+		if cfg.Ping == nil {
+			writeError(w, http.StatusNotImplemented, errors.New("network tests are not enabled"))
+			return
+		}
+		opts := nettest.Options{
+			Interval: time.Duration(req.IntervalMs) * time.Millisecond,
+			Timeout:  time.Duration(req.TimeoutMs) * time.Millisecond,
+			Duration: time.Duration(req.DurationS) * time.Second,
+			Count:    req.Count,
+		}
+		var peerID identity.NodeID
+		if req.Peer != "" {
+			var err error
+			peerID, err = identity.ParseNodeID(req.Peer)
+			if err != nil {
+				writeError(w, http.StatusBadRequest, err)
+				return
+			}
+		}
+		via := req.Via
+		addr := req.Addr
+		ident := cfg.Node.ID
+		dial := func(ctx context.Context) (transport.Link, error) {
+			dctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+			defer cancel()
+			if via != "" {
+				return transport.DialRelay(dctx, via, ident, peerID)
+			}
+			return transport.DialWithRetryMode(dctx, addr, ident, transport.ModeAuto, 1)
+		}
+		id := cfg.Ping.Start(r.Context(), opts, dial)
+		writeJSON(w, http.StatusAccepted, map[string]string{"id": id})
+	})
+
+	api.HandleFunc("GET /api/v1/net/ping/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if cfg.Ping == nil {
+			writeError(w, http.StatusNotImplemented, errors.New("network tests are not enabled"))
+			return
+		}
+		state, res, ok := cfg.Ping.Get(r.PathValue("id"))
+		if !ok {
+			writeError(w, http.StatusNotFound, errors.New("no such ping run"))
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"state": state, "result": res})
+	})
 
 	api.HandleFunc("GET /api/v1/diag", func(w http.ResponseWriter, r *http.Request) {
 		n := 200
