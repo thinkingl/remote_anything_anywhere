@@ -752,7 +752,7 @@ export function NetTest({ nodes }: { nodes: ClusterNode[] }) {
             <dt className="muted">{t("reconnects")}</dt><dd>{result.reconnects}</dd>
             <dt className="muted">{t("outages")}</dt>
             <dd>
-              {result.outages.length === 0 ? "none" : result.outages.map((o) => (
+              {(result.outages ?? []).length === 0 ? "none" : (result.outages ?? []).map((o) => (
                 <div key={o.from}>
                   {o.from} → {o.to} ({(o.duration_ns / 1e9).toFixed(1)}s, {o.probes} probes, {o.kind})
                 </div>

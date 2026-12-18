@@ -77,7 +77,7 @@ func Run(ctx context.Context, opts Options, dial DialFunc) Result {
 		opts.Duration = 60 * time.Second
 	}
 
-	res := Result{}
+	res := Result{Probes: []Probe{}, Outages: []Outage{}}
 	var link transport.Link
 	start := time.Now()
 	defer func() {
@@ -238,7 +238,18 @@ type run struct {
 }
 
 // Start launches a run and returns its id.
-func (r *Runner) Start(ctx context.Context, opts Options, dial DialFunc) string {
+//
+// The run gets its own deadline: a caller's request context is cancelled as
+// soon as its response is written, which would end the test before the first
+// probe.
+func (r *Runner) Start(opts Options, dial DialFunc) string {
+	limit := opts.Duration + 30*time.Second
+	if opts.Count > 0 {
+		if c := time.Duration(opts.Count)*opts.Interval*3 + 30*time.Second; c > limit {
+			limit = c
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	r.mu.Lock()
 	if r.runs == nil {
 		r.runs = map[string]*run{}
@@ -250,6 +261,7 @@ func (r *Runner) Start(ctx context.Context, opts Options, dial DialFunc) string 
 	r.mu.Unlock()
 
 	go func() {
+		defer cancel()
 		res := Run(ctx, opts, dial)
 		rn.mu.Lock()
 		rn.result = res

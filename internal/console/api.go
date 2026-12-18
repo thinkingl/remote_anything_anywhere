@@ -368,7 +368,7 @@ func Handler(cfg Config) http.Handler {
 			}
 			return transport.DialWithRetryMode(dctx, addr, ident, transport.ModeAuto, 1)
 		}
-		id := cfg.Ping.Start(r.Context(), opts, dial)
+		id := cfg.Ping.Start(opts, dial)
 		writeJSON(w, http.StatusAccepted, map[string]string{"id": id})
 	})
 
