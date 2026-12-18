@@ -66,7 +66,10 @@ type Result struct {
 type DialFunc func(ctx context.Context) (transport.Link, error)
 
 // Run performs the probes until the duration or count is reached.
-func Run(ctx context.Context, opts Options, dial DialFunc) Result {
+//
+// res is a named return on purpose: analyze runs in a defer, and a plain
+// return would copy the struct before the summary fields were filled in.
+func Run(ctx context.Context, opts Options, dial DialFunc) (res Result) {
 	if opts.Interval <= 0 {
 		opts.Interval = 500 * time.Millisecond
 	}
@@ -77,7 +80,7 @@ func Run(ctx context.Context, opts Options, dial DialFunc) Result {
 		opts.Duration = 60 * time.Second
 	}
 
-	res := Result{Probes: []Probe{}, Outages: []Outage{}}
+	res = Result{Probes: []Probe{}, Outages: []Outage{}}
 	var link transport.Link
 	start := time.Now()
 	defer func() {
