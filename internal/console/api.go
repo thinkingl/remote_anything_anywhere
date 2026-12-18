@@ -18,6 +18,7 @@ import (
 	"github.com/thinkingl/remote_anything_anywhere/internal/nettest"
 	"github.com/thinkingl/remote_anything_anywhere/internal/node"
 	"github.com/thinkingl/remote_anything_anywhere/internal/pairing"
+	"github.com/thinkingl/remote_anything_anywhere/internal/peeraddrs"
 	raav1 "github.com/thinkingl/remote_anything_anywhere/internal/proto/raav1"
 	"github.com/thinkingl/remote_anything_anywhere/internal/resource"
 	"github.com/thinkingl/remote_anything_anywhere/internal/store"
@@ -783,14 +784,29 @@ func runRemotePing(ctx context.Context, cfg Config, exec identity.NodeID, args [
 // dialExecutor reaches the executor: direct addresses from the cluster view
 // first, then the relay.
 func dialExecutor(ctx context.Context, cfg Config, exec identity.NodeID, via string) (transport.Link, error) {
+	// The cluster view only has addresses for nodes it could reach. A node
+	// that is remembered from earlier exchanges -- the relay itself, reached
+	// at a different address than its last dial -- still has its addresses.
 	var addrs []string
+	seen := map[string]bool{}
+	add := func(a string) {
+		if a != "" && !seen[a] {
+			seen[a] = true
+			addrs = append(addrs, a)
+		}
+	}
 	if cfg.Cluster != nil {
 		for _, n := range cfg.Cluster.Snapshot(ctx) {
 			if n.NodeID == exec {
-				addrs = n.Addrs
+				for _, a := range n.Addrs {
+					add(a)
+				}
 				break
 			}
 		}
+	}
+	for _, a := range peeraddrs.Load(cfg.Node.Store, exec) {
+		add(a)
 	}
 	var lastErr error
 	for _, a := range addrs {
