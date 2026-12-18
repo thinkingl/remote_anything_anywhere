@@ -154,10 +154,10 @@ func DialRelay(ctx context.Context, relayAddress string, id *identity.Identity, 
 			return nil, ctx.Err()
 		case <-time.After(300 * time.Millisecond):
 		}
-		qc, err = tr.Dial(ctx, relayAddr(peer.Raw()), mustClientTLS(id), defaultQUICConfig())
+		qc, err = tr.Dial(ctx, relayAddr(peer.Raw()), mustClientTLS(id), relayQUICConfig())
 	} else {
 		var ln *quic.Listener
-		ln, err = tr.Listen(mustServerTLS(id), defaultQUICConfig())
+		ln, err = tr.Listen(mustServerTLS(id), relayQUICConfig())
 		if err == nil {
 			qc, err = ln.Accept(ctx)
 			_ = ln
@@ -219,6 +219,16 @@ func DialRelay(ctx context.Context, relayAddress string, id *identity.Identity, 
 		tr:    tr,
 		pc:    pc,
 	}, nil
+}
+
+// relayQUICConfig is the inner transport's config. Pre-opened streams wait
+// for a partner at the relay, so the handshake must survive longer than the
+// hub's pair wait; the ordinary handshake timeout would abandon the stream
+// while it is still waiting.
+func relayQUICConfig() *quic.Config {
+	cfg := defaultQUICConfig()
+	cfg.HandshakeIdleTimeout = 60 * time.Second
+	return cfg
 }
 
 // mustServerTLS mirrors mustClientTLS.

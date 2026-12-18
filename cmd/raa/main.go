@@ -472,15 +472,16 @@ func cmdServe(layout paths.Layout, cfg *config.Config, args []string, stdout, st
 		// handshake deadline, and leave a dead stream in the relay's table --
 		// which the next request from the same node would pair with.
 		for _, p := range peers {
-			if n.ID.ID.Raw() < p.NodeID.Raw() {
-				continue
-			}
 			// The relay cannot relay to itself, so a waiting stream for it
-			// can never be paired; skip it instead of logging a failure
-			// every five seconds.
+			// can never be paired; skip it instead of logging a failure.
 			if isRelay(n.Store, p, *relayAddr) {
 				continue
 			}
+			// Both sides pre-open. Which side dials the inner QUIC is fixed
+			// by node id, so that same side must also be the one holding a
+			// waiting stream -- restricting pre-opening to the higher id made
+			// every request from the higher id wait for a partner that was
+			// never posted.
 			go relayLoop(ctx, n, ag, *relayAddr, p.NodeID, stdout, stderr)
 		}
 		fmt.Fprintf(stdout, "relay:  %s (%d peers)\n", *relayAddr, len(peers))
