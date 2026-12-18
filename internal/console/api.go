@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/thinkingl/remote_anything_anywhere/internal/clusterinfo"
+	"github.com/thinkingl/remote_anything_anywhere/internal/diag"
 	"github.com/thinkingl/remote_anything_anywhere/internal/identity"
 	"github.com/thinkingl/remote_anything_anywhere/internal/jobs"
 	"github.com/thinkingl/remote_anything_anywhere/internal/names"
@@ -313,6 +314,17 @@ func Handler(cfg Config) http.Handler {
 		UpdatedAt int64         `json:"updated_at"`
 		Steps     []jobStepView `json:"steps"`
 	}
+
+	api.HandleFunc("GET /api/v1/diag", func(w http.ResponseWriter, r *http.Request) {
+		n := 200
+		if v := r.URL.Query().Get("n"); v != "" {
+			var parsed int
+			if _, err := fmt.Sscanf(v, "%d", &parsed); err == nil && parsed > 0 && parsed <= 400 {
+				n = parsed
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"entries": diag.Recent(n)})
+	})
 
 	api.HandleFunc("GET /api/v1/jobs", func(w http.ResponseWriter, r *http.Request) {
 		list, err := cfg.Node.Store.ListJobs()

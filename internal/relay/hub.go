@@ -14,6 +14,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/thinkingl/remote_anything_anywhere/internal/diag"
+
 	"github.com/thinkingl/remote_anything_anywhere/internal/identity"
 	"github.com/thinkingl/remote_anything_anywhere/internal/transport"
 )
@@ -82,6 +84,7 @@ func (h *Hub) Serve(ctx context.Context, self, peer identity.NodeID, stream tran
 		} else {
 			delete(h.waiting, key)
 			h.mu.Unlock()
+			diag.Add("relay", peer.Raw(), "paired with "+self.Raw(), nil)
 			ex.peerCh <- stream
 			select {
 			case <-ex.done:
@@ -108,6 +111,7 @@ func (h *Hub) Serve(ctx context.Context, self, peer identity.NodeID, stream tran
 		h.mu.Lock()
 		delete(h.waiting, key)
 		h.mu.Unlock()
+		diag.Add("relay", peer.Raw(), "waiting timed out", nil)
 		return fmt.Errorf("relay: no peer arrived for %s within %s", peer, h.limits.PairWait)
 	case <-ex.abandon:
 		_ = stream.Close()

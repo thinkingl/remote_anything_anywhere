@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -25,6 +26,7 @@ import (
 	"github.com/thinkingl/remote_anything_anywhere/internal/clusterinfo"
 	"github.com/thinkingl/remote_anything_anywhere/internal/config"
 	"github.com/thinkingl/remote_anything_anywhere/internal/console"
+	"github.com/thinkingl/remote_anything_anywhere/internal/diag"
 	"github.com/thinkingl/remote_anything_anywhere/internal/identity"
 	"github.com/thinkingl/remote_anything_anywhere/internal/jobs"
 	"github.com/thinkingl/remote_anything_anywhere/internal/names"
@@ -68,6 +70,8 @@ Commands:
   forward --peer <id> expose a peer's tunnelled TCP port locally (e.g. SSH)
   upgrade --peer <id> push a binary to a cluster member and install it
   job [list|show|cancel]  inspect durable jobs
+  diag                 print the most recent diagnostic events
+  ping                 measure loss and outage windows on the path to a peer
   peers               list remembered peers
   grant --peer <id>   grant a peer access to a resource (use --revoke to remove)
   version             print the version
@@ -171,6 +175,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return cmdUpgrade(layout, cmdArgs, stdout, stderr)
 	case "job":
 		return cmdJob(layout, cmdArgs, stdout, stderr)
+	case "diag":
+		return cmdDiag(layout, cmdArgs, stdout, stderr)
+	case "ping":
+		return cmdPing(layout, cmdArgs, stdout, stderr)
 	case "peers":
 		return cmdPeers(layout, stdout, stderr)
 	case "grant":
@@ -220,6 +228,7 @@ func cmdInfo(layout paths.Layout, stdout, stderr io.Writer) int {
 }
 
 func cmdServe(layout paths.Layout, cfg *config.Config, args []string, stdout, stderr io.Writer) int {
+	diag.Init(layout.DataRoot)
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	listen := fs.String("listen", "", "QUIC listen address (default 0.0.0.0:7420)")
@@ -666,14 +675,18 @@ func dialMesh(ctx context.Context, n *node.Node, p store.Peer, relay string) (tr
 		link, err := transport.DialWithRetryMode(dctx, addr, n.ID, transport.ModeAuto, 1)
 		cancel()
 		if err == nil {
+			diag.Add("mesh", p.NodeID.Raw(), "connected via "+addr, nil)
 			return link, true
 		}
+		diag.Add("mesh", p.NodeID.Raw(), "dial "+addr, err)
 	}
 	if relay != "" {
 		link, err := transport.DialRelay(ctx, relay, n.ID, p.NodeID)
 		if err == nil {
+			diag.Add("mesh", p.NodeID.Raw(), "connected via relay", nil)
 			return link, true
 		}
+		diag.Add("mesh", p.NodeID.Raw(), "relay", err)
 	}
 	return nil, false
 }
@@ -711,31 +724,41 @@ func keepLinkToRelay(ctx context.Context, n *node.Node, ag *agent.Agent, addr st
 // serving node pre-establishes one per known peer and serves resources on it
 // exactly as it would on a direct connection.
 func relayLoop(ctx context.Context, n *node.Node, ag *agent.Agent, relayAddr string, peer identity.NodeID, stdout, stderr io.Writer) {
-	for ctx.Err() == nil {
-		link, err := transport.DialRelay(ctx, relayAddr, n.ID, peer)
-		if err != nil {
-			if ctx.Err() == nil {
-				fmt.Fprintf(stderr, "raa: relay to %s: %v\n", peer, err)
+	// Several waiting streams per peer. One was not enough: an established
+	// link used to take it, and a burst of requests paired with nothing and
+	// timed out after PairWait. A small pool means a request finds a waiting
+	// stream even while others are in use.
+	const waiters = 4
+	var wg sync.WaitGroup
+	for i := 0; i < waiters; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			var lastLog time.Time
+			for ctx.Err() == nil {
+				link, err := transport.DialRelay(ctx, relayAddr, n.ID, peer)
+				if err != nil {
+					if ctx.Err() == nil {
+						diag.Add("relay", peer.Raw(), "dial failed", err)
+						if time.Since(lastLog) > 30*time.Second {
+							fmt.Fprintf(stderr, "raa: relay to %s: %v\n", peer, err)
+							lastLog = time.Now()
+						}
+					}
+					select {
+					case <-ctx.Done():
+						return
+					case <-time.After(2 * time.Second):
+					}
+					continue
+				}
+				go ag.HandleLink(ctx, link)
+				diag.Add("relay", peer.Raw(), "linked", nil)
+				// Immediately go back to waiting for the next partner.
 			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(5 * time.Second):
-			}
-			continue
-		}
-		fmt.Fprintf(stdout, "relayed link to %s established\n", peer)
-		// Serve the link in the background and go straight back to waiting
-		// for a partner. Blocking here meant one established link took the
-		// only waiting stream for that peer, so every later request from it
-		// timed out at the relay.
-		go ag.HandleLink(ctx, link)
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(200 * time.Millisecond):
-		}
+		}()
 	}
+	wg.Wait()
 }
 
 // acceptor is shared by the QUIC and TCP servers.
@@ -1370,6 +1393,7 @@ func cmdForward(layout paths.Layout, args []string, stdout, stderr io.Writer) in
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	diag.Init(layout.DataRoot)
 
 	// One link per peer, reused by every local connection: the inner QUIC
 	// connection multiplexes streams, so reconnecting per connection was both
@@ -1477,10 +1501,12 @@ func proxyStream(stream transport.Stream, c net.Conn, resourceID string) error {
 		return fmt.Errorf("%s", reply.GetError())
 	}
 
+	diag.Add("forward", resourceID, "session start", nil)
 	done := make(chan struct{}, 2)
 	go func() { _, _ = io.Copy(stream, c); done <- struct{}{} }()
 	go func() { _, _ = io.Copy(c, stream); done <- struct{}{} }()
 	<-done
+	diag.Add("forward", resourceID, "session end", nil)
 	return nil
 }
 
@@ -1630,5 +1656,30 @@ func cmdUpgrade(layout paths.Layout, args []string, stdout, stderr io.Writer) in
 		return 1
 	}
 	fmt.Fprintf(stdout, "upgrade accepted: %s\n", reply.GetDetail())
+	return 0
+}
+
+func cmdDiag(layout paths.Layout, args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("diag", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	n := fs.Int("n", 80, "how many recent events to print")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	entries, err := diag.ReadFile(filepath.Join(layout.DataRoot, "diag.jsonl"))
+	if err != nil {
+		fmt.Fprintf(stderr, "raa: %v\n", err)
+		return 1
+	}
+	if len(entries) > *n {
+		entries = entries[len(entries)-*n:]
+	}
+	for _, e := range entries {
+		line := fmt.Sprintf("%s  %-8s %-16s %s", e.Time, e.Kind, e.Node, e.Detail)
+		if e.Err != "" {
+			line += "  err=" + e.Err
+		}
+		fmt.Fprintln(stdout, line)
+	}
 	return 0
 }

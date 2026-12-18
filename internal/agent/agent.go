@@ -18,6 +18,7 @@ import (
 
 	"github.com/thinkingl/remote_anything_anywhere/internal/cluster"
 	"github.com/thinkingl/remote_anything_anywhere/internal/clusterinfo"
+	"github.com/thinkingl/remote_anything_anywhere/internal/diag"
 	"github.com/thinkingl/remote_anything_anywhere/internal/identity"
 	"github.com/thinkingl/remote_anything_anywhere/internal/names"
 	"github.com/thinkingl/remote_anything_anywhere/internal/node"
@@ -146,6 +147,8 @@ func (a *Agent) HandleLink(ctx context.Context, link transport.Link) {
 	a.rememberLink(peer, link)
 	defer a.forgetLink(peer, link)
 	defer link.Close()
+	diag.Add("link", peer, "up mode="+link.Mode(), nil)
+	defer diag.Add("link", peer, "down", nil)
 
 	var wg sync.WaitGroup
 	defer wg.Wait()
@@ -197,6 +200,12 @@ func (a *Agent) handleStream(ctx context.Context, link transport.Link, stream tr
 		// never release the marking and would keep the link's handlers alive.
 		var one [1]byte
 		_, _ = stream.Read(one[:])
+		return
+	}
+	if req := opener.GetPing(); req != nil {
+		_ = wire.WriteFrame(stream, &raav1.Pong{
+			Seq: req.GetSeq(), SentNs: req.GetSentNs(), RecvNs: time.Now().UnixNano(),
+		})
 		return
 	}
 	if opener.GetInfo() != nil {

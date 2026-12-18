@@ -233,7 +233,10 @@ func DialWithRetryMode(ctx context.Context, addr string, id *identity.Identity, 
 func defaultQUICConfig() *quic.Config {
 	return &quic.Config{
 		HandshakeIdleTimeout: handshakeTimeout,
-		MaxIdleTimeout:       30 * time.Second,
-		KeepAlivePeriod:      15 * time.Second,
+		// Bad networks pause for more than fifteen seconds. A longer idle
+		// window with a shorter keepalive survives a stall without dropping
+		// a connection that was fine an instant later.
+		MaxIdleTimeout:  60 * time.Second,
+		KeepAlivePeriod: 10 * time.Second,
 	}
 }

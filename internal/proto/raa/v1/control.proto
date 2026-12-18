@@ -152,7 +152,21 @@ message StreamOpen {
     InfoPush push = 7;
     ManageRequest manage = 8;
     ControlOpen control = 9;
+    Ping ping = 10;
   }
+}
+
+// Ping measures the path to the peer. The timestamp is echoed back so the
+// round trip includes the peer's handling but not clock agreement.
+message Ping {
+  int64 seq = 1;
+  int64 sent_ns = 2;
+}
+
+message Pong {
+  int64 seq = 1;
+  int64 sent_ns = 2;
+  int64 recv_ns = 3;
 }
 
 // ControlOpen marks a stream as the node's persistent channel to the peer.
