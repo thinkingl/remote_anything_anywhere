@@ -707,6 +707,10 @@ func keepLinkToRelay(ctx context.Context, n *node.Node, ag *agent.Agent, addr st
 			}
 			continue
 		}
+		// The address that worked is worth remembering: a relay reached by a
+		// different name than its peer record holds (LAN vs public) is
+		// otherwise dialled at the stale one by every later fetch.
+		peeraddrs.Remember(n.Store, link.PeerInfo().NodeID, []string{addr})
 		// Declare this connection as the node's persistent channel before
 		// serving it: the relay then knows which link to prefer.
 		markControlStream(ctx, n, link, stderr)
