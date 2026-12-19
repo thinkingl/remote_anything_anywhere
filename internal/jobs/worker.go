@@ -152,9 +152,27 @@ func (w *Worker) runPeer(ctx context.Context, job store.Job, spec Spec, step sto
 		return fmt.Errorf("artifact for %s does not match its recorded digest", key)
 	}
 
-	detail, err := peer.Upgrade(ctx, payload, spec.Version)
-	if err != nil {
-		return err
+	// A push is idempotent (the artifact is staged under a temp name and
+	// swapped in), so retry the transfer: links on a bad network fail
+	// mid-write, and a failed step stops the whole upgrade job.
+	var detail string
+	var upErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		detail, upErr = peer.Upgrade(ctx, payload, spec.Version)
+		if upErr == nil {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(2 * time.Second):
+		}
+	}
+	if upErr != nil {
+		return upErr
 	}
 	if detail != "installed" {
 		return fmt.Errorf("not installed: %s", detail)

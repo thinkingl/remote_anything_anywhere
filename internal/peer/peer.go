@@ -159,6 +159,11 @@ func (p *Peer) Upgrade(ctx context.Context, payload []byte, version string) (str
 			}}}
 		},
 		func(stream transport.Stream) error {
+			// A binary is pushed in chunks over whatever path exists.
+			// Call's fixed thirty seconds is enough for a message, not for
+			// megabytes on a flaky link; allow roughly 256 KiB/s plus setup.
+			budget := 60*time.Second + time.Duration(len(payload)/(256<<10))*time.Second
+			_ = stream.SetDeadline(time.Now().Add(budget))
 			const chunk = 32 << 10
 			for off := 0; off < len(payload); off += chunk {
 				end := off + chunk
