@@ -2022,8 +2022,12 @@ func (x *InfoReply) GetClusterNameAt() int64 {
 // The relay pairs the two streams and copies bytes between them. It never
 // terminates the inner QUIC connection, so it cannot read what it carries.
 type RelayOpen struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	PeerId        string                 `protobuf:"bytes,1,opt,name=peer_id,json=peerId,proto3" json:"peer_id,omitempty"`
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	PeerId string                 `protobuf:"bytes,1,opt,name=peer_id,json=peerId,proto3" json:"peer_id,omitempty"`
+	// waiting marks a pre-opened standby stream rather than a live request.
+	// The hub pairs requests with waiters, never waiters with waiters: a node
+	// keeps waiters open so a request from any peer finds one at once.
+	Waiting       bool `protobuf:"varint,2,opt,name=waiting,proto3" json:"waiting,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2063,6 +2067,13 @@ func (x *RelayOpen) GetPeerId() string {
 		return x.PeerId
 	}
 	return ""
+}
+
+func (x *RelayOpen) GetWaiting() bool {
+	if x != nil {
+		return x.Waiting
+	}
+	return false
 }
 
 // PunchRegister asks a publicly reachable node to tell us the address it sees
@@ -2425,9 +2436,10 @@ const file_raa_v1_control_proto_rawDesc = "" +
 	"\x06goarch\x18\b \x01(\tR\x06goarch\x12\x1b\n" +
 	"\tnode_name\x18\x03 \x01(\tR\bnodeName\x12!\n" +
 	"\fcluster_name\x18\x04 \x01(\tR\vclusterName\x12&\n" +
-	"\x0fcluster_name_at\x18\x05 \x01(\x03R\rclusterNameAt\"$\n" +
+	"\x0fcluster_name_at\x18\x05 \x01(\x03R\rclusterNameAt\">\n" +
 	"\tRelayOpen\x12\x17\n" +
-	"\apeer_id\x18\x01 \x01(\tR\x06peerId\",\n" +
+	"\apeer_id\x18\x01 \x01(\tR\x06peerId\x12\x18\n" +
+	"\awaiting\x18\x02 \x01(\bR\awaiting\",\n" +
 	"\rPunchRegister\x12\x1b\n" +
 	"\ttarget_id\x18\x01 \x01(\tR\btargetId\"%\n" +
 	"\tPunchPeer\x12\x18\n" +

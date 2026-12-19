@@ -266,6 +266,10 @@ message InfoReply {
 // terminates the inner QUIC connection, so it cannot read what it carries.
 message RelayOpen {
   string peer_id = 1;
+  // waiting marks a pre-opened standby stream rather than a live request.
+  // The hub pairs requests with waiters, never waiters with waiters: a node
+  // keeps waiters open so a request from any peer finds one at once.
+  bool waiting = 2;
 }
 
 // PunchRegister asks a publicly reachable node to tell us the address it sees

@@ -413,7 +413,7 @@ func (a *Agent) handleRelay(ctx context.Context, link transport.Link, stream tra
 	}
 
 	// No further framing: everything after this point is opaque relayed bytes.
-	if err := a.relay().Serve(ctx, self, targetID, stream); err != nil {
+	if err := a.relay().Serve(ctx, self, targetID, stream, req.GetWaiting()); err != nil {
 		a.record(self, "net.data", "error", err.Error())
 		return
 	}

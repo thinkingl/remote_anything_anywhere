@@ -120,6 +120,17 @@ func (l *relayLink) Mode() string { return "relay" }
 // lower node id dials and the higher one listens, so neither side has to
 // negotiate who does what.
 func DialRelay(ctx context.Context, relayAddress string, id *identity.Identity, peer identity.NodeID) (Link, error) {
+	return dialRelay(ctx, relayAddress, id, peer, false)
+}
+
+// DialRelayWaiting opens a standby stream: it sits at the relay until a
+// request from the peer arrives and pairs with it. A node pre-opens these so
+// a request never finds the relay with nobody waiting.
+func DialRelayWaiting(ctx context.Context, relayAddress string, id *identity.Identity, peer identity.NodeID) (Link, error) {
+	return dialRelay(ctx, relayAddress, id, peer, true)
+}
+
+func dialRelay(ctx context.Context, relayAddress string, id *identity.Identity, peer identity.NodeID, waiting bool) (Link, error) {
 	outer, err := Dial(ctx, relayAddress, id)
 	if err != nil {
 		return nil, fmt.Errorf("transport: reach relay %s: %w", relayAddress, err)
@@ -132,7 +143,7 @@ func DialRelay(ctx context.Context, relayAddress string, id *identity.Identity, 
 		return nil, fmt.Errorf("transport: open relay stream: %w", err)
 	}
 	if err := wire.WriteFrame(stream, &raav1.StreamOpen{
-		Kind: &raav1.StreamOpen_Relay{Relay: &raav1.RelayOpen{PeerId: peer.Raw()}},
+		Kind: &raav1.StreamOpen_Relay{Relay: &raav1.RelayOpen{PeerId: peer.Raw(), Waiting: waiting}},
 	}); err != nil {
 		stream.Close()
 		cleanup()

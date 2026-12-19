@@ -743,7 +743,7 @@ func relayLoop(ctx context.Context, n *node.Node, ag *agent.Agent, relayAddr str
 			defer wg.Done()
 			var lastLog time.Time
 			for ctx.Err() == nil {
-				link, err := transport.DialRelay(ctx, relayAddr, n.ID, peer)
+				link, err := transport.DialRelayWaiting(ctx, relayAddr, n.ID, peer)
 				if err != nil {
 					if ctx.Err() == nil {
 						diag.Add("relay", peer.Raw(), "dial failed", err)

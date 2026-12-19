@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strings"
+	"time"
 
 	"github.com/thinkingl/remote_anything_anywhere/internal/identity"
 	"github.com/thinkingl/remote_anything_anywhere/internal/store"
@@ -67,7 +69,52 @@ func EnqueueClusterUpgrade(st *store.Store, self identity.NodeID, dataDir, versi
 	if err := st.CreateJob(jobID, KindClusterUpgrade, string(body), steps); err != nil {
 		return "", err
 	}
+	// Every job copies its artifacts into the data directory, which is how
+	// the worker can keep going after the enqueuing process dies. Nothing
+	// ever removed them, so after enough upgrades the disk filled and the
+	// next enqueue failed with no space left. Keep only the newest few.
+	PruneArtifacts(dataDir, DefaultArtifactKeep)
 	return jobID, nil
+}
+
+// DefaultArtifactKeep is how many job artifact directories survive. Three
+// covers the running job, one being retried and one just finished.
+const DefaultArtifactKeep = 3
+
+// PruneArtifacts removes the oldest <data>/artifacts/upg-* directories,
+// keeping the newest keep. Files staged for discovery (raa-<os>-<arch>) are
+// left alone: the operator put them there.
+func PruneArtifacts(dataDir string, keep int) {
+	if keep <= 0 {
+		keep = DefaultArtifactKeep
+	}
+	root := filepath.Join(dataDir, "artifacts")
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return
+	}
+	type dir struct {
+		name string
+		mod  time.Time
+	}
+	var dirs []dir
+	for _, e := range entries {
+		if !e.IsDir() || !strings.HasPrefix(e.Name(), "upg-") {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		dirs = append(dirs, dir{name: e.Name(), mod: info.ModTime()})
+	}
+	if len(dirs) <= keep {
+		return
+	}
+	sort.Slice(dirs, func(i, j int) bool { return dirs[i].mod.After(dirs[j].mod) })
+	for _, d := range dirs[keep:] {
+		_ = os.RemoveAll(filepath.Join(root, d.name))
+	}
 }
 
 // DiscoverArtifacts looks for binaries in the conventional directory:

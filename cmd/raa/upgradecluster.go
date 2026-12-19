@@ -3,15 +3,9 @@ package main
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
-	"sort"
-	"strings"
 	"time"
 
 	"github.com/thinkingl/remote_anything_anywhere/internal/jobs"
@@ -32,58 +26,21 @@ func enqueueClusterUpgrade(layout paths.Layout, version string, artifacts string
 	}
 	defer st.Close()
 
-	jobID := "upg-" + randomSuffix()
-	dir := filepath.Join(layout.DataRoot, "artifacts", jobID)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		fmt.Fprintf(stderr, "raa: %v\n", err)
-		return 1
-	}
-
-	spec := jobs.Spec{Version: version, Via: via, WaitSeconds: waitSeconds, Artifacts: map[string]jobs.Artifact{}}
+	paths := map[string]string{}
 	for _, entry := range artifacts {
 		key, path, ok := splitArtifact(entry)
 		if !ok {
 			fmt.Fprintf(stderr, "raa: --artifact %q is not goos/goarch=path\n", entry)
 			return 2
 		}
-		body, err := os.ReadFile(path)
-		if err != nil {
-			fmt.Fprintf(stderr, "raa: read %s: %v\n", path, err)
-			return 1
-		}
-		dst := filepath.Join(dir, strings.ReplaceAll(key, "/", "-"))
-		if err := os.WriteFile(dst, body, 0o755); err != nil {
-			fmt.Fprintf(stderr, "raa: store artifact: %v\n", err)
-			return 1
-		}
-		sum := sha256.Sum256(body)
-		spec.Artifacts[key] = jobs.Artifact{Path: dst, Sha256: hex.EncodeToString(sum[:])}
+		paths[key] = path
 	}
-
-	peers, err := st.ListPeers()
+	jobID, err := jobs.EnqueueClusterUpgrade(st, id.ID, layout.DataRoot, version, via, paths, waitSeconds)
 	if err != nil {
 		fmt.Fprintf(stderr, "raa: %v\n", err)
 		return 1
 	}
-	sort.Slice(peers, func(i, j int) bool { return peers[i].NodeID < peers[j].NodeID })
-
-	var steps []store.StepSpec
-	for _, p := range peers {
-		if p.Relation != store.RelationCluster || p.NodeID == id.ID {
-			continue
-		}
-		steps = append(steps, store.StepSpec{NodeID: p.NodeID.Raw(), Kind: "peer"})
-	}
-	// Self last: this is the step that may stop the process running the job.
-	steps = append(steps, store.StepSpec{NodeID: id.ID.Raw(), Kind: "self"})
-
-	body, _ := json.Marshal(spec)
-	if err := st.CreateJob(jobID, jobs.KindClusterUpgrade, string(body), steps); err != nil {
-		fmt.Fprintf(stderr, "raa: %v\n", err)
-		return 1
-	}
-	fmt.Fprintf(stdout, "job %s queued: %d steps, target %s\n", jobID, len(steps), version)
-
+	fmt.Fprintf(stdout, "job %s queued: target %s\n", jobID, version)
 	if !follow {
 		fmt.Fprintln(stdout, "the node executes it while running; see `raa job show "+jobID+"`")
 		return 0
